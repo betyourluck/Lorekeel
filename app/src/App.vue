@@ -29,6 +29,7 @@ import TtsControls from "./components/TtsControls.vue";
 import ImageControls from "./components/ImageControls.vue";
 import Icon from "./components/Icon.vue";
 import { migrateLegacyProfileKeys } from "./profileSecrets";
+import type { BudgetReached } from "./types/api";
 // 編集モード (spec 28)。CodeEditor (CodeMirror) を静的に握らないため動的 import —
 // chunk 境界は EditorPane (設定を開かない・編集しないセッションで CodeMirror を起動時に
 // 解析させない、spec 27 Phase C と同じ判断)。
@@ -231,6 +232,8 @@ onMounted(() => {
       game.editor.assist.log.push(String(payload)); // spec 29: 1 呼び出し 1 行
     } else if (name === "edit-build-progress") {
       game.editor.build.log.push(String(payload)); // spec 38: ▶ ファイルの切り替わり + 呼び出し 1 行ずつ
+    } else if (name === "edit-build-budget") {
+      void game.onBuildBudget(payload as BudgetReached); // spec 38「費用の上限」: 答えるまで組み立ては待つ
     } else if (name === "autosave-failed") {
       // failures #98 の棚卸し: オートセーブの失敗は eprintln だけだった。黙ると「進めたつもりの
       // 進行が次回起動で消える」= spec 07 が守るはずのものを静かに失う。

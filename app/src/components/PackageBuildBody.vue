@@ -12,6 +12,7 @@ import { computed } from "vue";
 import { t } from "../i18n";
 import { useGameStore } from "../stores/game";
 import type { BuiltFileView } from "../types/api";
+import { formatTokens } from "../usage";
 import Icon from "./Icon.vue";
 
 const game = useGameStore();
@@ -50,6 +51,14 @@ function diffLineClass(line: string): string {
 
 function fileStopped(f: BuiltFileView): string {
   return f.stopped ? t(`editAssist.stopped_${f.stopped}`) : "";
+}
+
+/** 費用の上限の入力 (spec 38「費用の上限」)。直した値は store が検めて永続し、欄は検めた値に戻す
+ *  (既定へ戻ったとき、欄に打ち損じが残らないように)。 */
+function onBudget(e: Event) {
+  const el = e.target as HTMLInputElement;
+  game.setBuildBudget(el.value);
+  el.value = String(game.buildBudget);
 }
 </script>
 
@@ -136,6 +145,21 @@ function fileStopped(f: BuiltFileView): string {
           data-testid="build-plan-instruction"
         />
       </div>
+      <!-- 費用の上限: 届いたら続けるか聞かれる (spec 38「費用の上限」)。 -->
+      <label class="flex items-center gap-2 pt-1 text-[11px] text-parchment/55" :title="t('build.budgetTitle')">
+        <span>{{ t("build.budgetLabel") }}</span>
+        <input
+          type="text"
+          inputmode="numeric"
+          class="w-28 rounded bg-ink/70 px-1.5 py-0.5 text-right font-mono text-xs text-parchment/85 outline-none ring-1 ring-parchment/10 focus:ring-ember/50 disabled:opacity-60"
+          :value="game.buildBudget"
+          :disabled="b.phase !== 'planned'"
+          data-testid="build-budget"
+          @change="onBudget"
+        />
+        <span>{{ t("build.budgetUnit") }}</span>
+        <span class="text-parchment/35">({{ formatTokens(game.buildBudget) }})</span>
+      </label>
       <div class="flex items-center gap-2 pt-1">
         <button
           data-testid="build-run"

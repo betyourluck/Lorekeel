@@ -25,6 +25,9 @@ use crate::package_spec::{self, Topic};
 /// 履歴の再送で ~27K トークンだが 9 割以上がキャッシュ読みなので、上限を上げる代償は小さい。
 pub const MAX_ITERATIONS: u32 = 20;
 
+/// 費用の関門で止まったときの進行ログの 1 行。
+pub const BUDGET_STOP_LINE: &str = "費用の上限で止めました (ここまでの分は残っています)";
+
 /// 道具 5 本の名前 (spec 29 A 節)。
 pub const TOOL_NAMES: [&str; 5] = ["read", "grep", "sd", "diff", "spec"];
 
@@ -292,6 +295,49 @@ pub enum Stopped {
     /// LLM の呼び出しが失敗した (拒否・出力上限・通信など)。**本文が既に変わっているときだけ**
     /// この形で返し、適用済みの編集を捨てない (変わっていなければ Err のまま、2026-10-05)。
     Error,
+    /// 費用の関門が次の呼び出しを通さなかった (spec 38「費用の上限」、2026-12-01)。取り消しと
+    /// 同じく適用済みの編集は本文に残る。関門なし ([`Unmetered`]) のループには起きない。
+    Budget,
+}
+
+/// 利用量の累計 (spec 38「費用の上限」)。費用の関門が数える単位。
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
+pub struct Spend {
+    /// 総入力 (キャッシュ読みを含む — adapter が正規化済み、spec 30)。
+    pub prompt_tokens: u64,
+    pub cache_read: u64,
+    pub completion_tokens: u64,
+}
+
+impl Spend {
+    /// 上限と比べる量 = 入力 + 出力。キャッシュ読みも全部数える (金額に対しては多め = 安全側)。
+    pub fn total(&self) -> u64 {
+        self.prompt_tokens + self.completion_tokens
+    }
+
+    pub fn add(&mut self, u: &llm_client::Usage) {
+        self.prompt_tokens += u.prompt;
+        self.cache_read += u.cache_read;
+        self.completion_tokens += u.completion;
+    }
+}
+
+/// 費用の関門 (spec 38「費用の上限」、2026-12-01 外部レビュー「1 クリックの組み立てが高額請求に
+/// 繋がる」)。ループは LLM を呼ぶ**前**に毎回 `admit` を待ち (false なら [`Stopped::Budget`])、
+/// 呼んだ**後**に毎回 `record` で足す。飛行中の 1 呼び出しは止めない (取り消しと同じ)。
+pub trait SpendGate: Sync {
+    fn record(&self, usage: &llm_client::Usage);
+    fn admit(&self) -> impl Future<Output = bool> + Send;
+}
+
+/// 関門なし (spec 29 の 1 ファイル編集 = 周回の上限で桁が抑えられている)。
+pub struct Unmetered;
+
+impl SpendGate for Unmetered {
+    fn record(&self, _: &llm_client::Usage) {}
+    async fn admit(&self) -> bool {
+        true
+    }
 }
 
 /// 進行ログ 1 行 (呼び出し 1 本)。
@@ -345,13 +391,30 @@ fn add_usage(out: &mut EditOutcome, turn: &ChatTurn) {
 /// 往復のループ。`chat` → 呼び出しを `exec` で実行 → 結果を積む → 繰り返し。呼び出しが空に
 /// なったら終了 (本文 = 作者への報告)。終了後に error 診断が残っていれば**上限の外で修復 1 周**。
 /// 反復検知 = 直前と同じ (道具, 引数, 結果) → `Stopped::Repeat`。`cancel` は周回境界で効く。
+/// 費用の関門は無い ([`Unmetered`]) — 関門つきは [`run_edit_loop_gated`]。
 pub async fn run_edit_loop<C: ToolChat>(
+    chat: &C,
+    messages: Vec<ChatMessage>,
+    tools: Vec<ToolSpec>,
+    exec: &mut (dyn ToolExecutor + Send),
+    initial_text: &str,
+    cancel: &AtomicBool,
+    progress: &mut (dyn FnMut(String) + Send),
+) -> Result<EditOutcome, LlmError> {
+    run_edit_loop_gated(chat, messages, tools, exec, initial_text, cancel, &Unmetered, progress).await
+}
+
+/// [`run_edit_loop`] に費用の関門を足した形 (spec 38「費用の上限」)。LLM を呼ぶ前 (各周・まとめの周・
+/// 上限の外の修復の周) に `gate.admit()` を待ち、通らなければ [`Stopped::Budget`] で止まる。
+#[allow(clippy::too_many_arguments)]
+pub async fn run_edit_loop_gated<C: ToolChat, G: SpendGate>(
     chat: &C,
     mut messages: Vec<ChatMessage>,
     tools: Vec<ToolSpec>,
     exec: &mut (dyn ToolExecutor + Send),
     initial_text: &str,
     cancel: &AtomicBool,
+    gate: &G,
     progress: &mut (dyn FnMut(String) + Send),
 ) -> Result<EditOutcome, LlmError> {
     let mut out = EditOutcome {
@@ -435,6 +498,11 @@ pub async fn run_edit_loop<C: ToolChat>(
             out.stopped = Some(Stopped::Cancel);
             break;
         }
+        if !gate.admit().await {
+            out.stopped = Some(Stopped::Budget);
+            progress(BUDGET_STOP_LINE.into());
+            break;
+        }
         if it + 1 == MAX_ITERATIONS && !cancel.load(Ordering::Relaxed) {
             // 上限の最後の 1 周は**道具なしのまとめ** — 途中までの変更を捨てず、やり遂げた分を
             // 報告させる (実測: 上限に当たった依頼の中身は正しかったのに定型文の「打ち切り」が
@@ -452,6 +520,7 @@ pub async fn run_edit_loop<C: ToolChat>(
             };
             out.iterations += 1;
             add_usage(&mut out, &turn);
+            gate.record(&turn.usage);
             out.summary = turn.text.unwrap_or_default();
             out.stopped = Some(Stopped::Limit);
             break;
@@ -465,6 +534,7 @@ pub async fn run_edit_loop<C: ToolChat>(
         };
         out.iterations += 1;
         add_usage(&mut out, &turn);
+        gate.record(&turn.usage);
         if turn.tool_calls.is_empty() {
             out.summary = turn.text.unwrap_or_default();
             completed = true;
@@ -491,7 +561,11 @@ pub async fn run_edit_loop<C: ToolChat>(
     // 修復 1 周 (上限の外・決定 8/9)。正常終了かつ error が残るときだけ。
     if completed && !cancel.load(Ordering::Relaxed) {
         let diags = exec.diagnostics();
-        if diags.iter().any(|d| d.severity == "error") {
+        let broken = diags.iter().any(|d| d.severity == "error");
+        if broken && !gate.admit().await {
+            out.stopped = Some(Stopped::Budget);
+            progress(BUDGET_STOP_LINE.into());
+        } else if broken {
             let list: Vec<String> = diags.iter().map(|d| format!("- [{}] {}", d.severity, d.message)).collect();
             messages.push(ChatMessage::user(format!(
                 "まだ壊れています (最終診断)。`sd` で直して、最後に報告してください:\n{}",
@@ -502,6 +576,7 @@ pub async fn run_edit_loop<C: ToolChat>(
                 Ok(turn) => {
                     out.iterations += 1;
                     add_usage(&mut out, &turn);
+                    gate.record(&turn.usage);
                     if turn.tool_calls.is_empty() {
                         if let Some(t) = turn.text.filter(|t| !t.trim().is_empty()) {
                             out.summary = t;
@@ -528,6 +603,7 @@ pub async fn run_edit_loop<C: ToolChat>(
             Some(Stopped::Limit) => format!("道具の呼び出しが上限 ({MAX_ITERATIONS} 周) に達したので打ち切りました (まとめの報告なし)。{kept}"),
             Some(Stopped::Repeat) => format!("同じ呼び出しが同じ結果で繰り返されたので打ち切りました。{kept}"),
             Some(Stopped::Cancel) => format!("取り消されました。{kept}"),
+            Some(Stopped::Budget) => format!("費用の上限で止めました。{kept}"),
             // 理由つきの文面は打ち切った時点で summary に入れている (ここには来ない)。
             Some(Stopped::Error) => format!("LLM の呼び出しが失敗したので打ち切りました。{kept}"),
             None => "(報告なし)".into(),

@@ -29,6 +29,7 @@ export const GAME_EVENTS = [
   "autosave-failed",
   "edit-assist-progress",
   "edit-build-progress",
+  "edit-build-budget",
 ] as const;
 export type GameEventName = (typeof GAME_EVENTS)[number];
 

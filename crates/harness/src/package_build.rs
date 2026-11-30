@@ -478,6 +478,111 @@ impl Staging {
 // 組み立て (1 ファイルずつ)
 // =============================================================================
 
+// =============================================================================
+// 費用の上限 (2026-12-01)
+// =============================================================================
+
+/// 組み立て 1 回の費用の上限の既定 (トークン = 入力 + 出力、spec 38「費用の上限」決定 4)。
+/// 実測の組み立て 1 回 = 19 万〜247 万。普通の組み立ては一度も聞かれず、大きい組み立てで 1 回聞かれる幅。
+pub const DEFAULT_BUILD_BUDGET: u64 = 2_000_000;
+
+/// 上限に届いた時点 (作者に聞く材料)。`limit` = 届いた上限、`step` = 続けたら延ばす幅。
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+pub struct BudgetReached {
+    pub spent: edit_assist::Spend,
+    pub limit: u64,
+    pub step: u64,
+}
+
+/// 上限に届いたときに続けるかを決める者 (app = 作者に聞く / CLI = [`StopAtLimit`])。
+pub trait BudgetAsk: Sync {
+    fn ask(&self, at: BudgetReached) -> impl Future<Output = bool> + Send;
+}
+
+/// 聞かずに止める (CLI。端末の入力を当てにしない — 測定の道具から回すので)。
+pub struct StopAtLimit;
+
+impl BudgetAsk for StopAtLimit {
+    async fn ask(&self, _: BudgetReached) -> bool {
+        false
+    }
+}
+
+/// 聞いた時点の累計 (入力 + 出力) と答え。`build.jsonl` の `run` に残す。
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+pub struct BudgetAskLog {
+    pub spent: u64,
+    pub proceed: bool,
+}
+
+#[derive(Debug, Default)]
+struct BudgetState {
+    spent: edit_assist::Spend,
+    limit: u64,
+    closed: bool,
+    asks: Vec<BudgetAskLog>,
+}
+
+/// 上限つきの関門。累計 (入力 + 出力) が上限に届いたら `ask` に聞き、続けるなら上限を**届いた時点の
+/// 累計 + 幅**へ延ばす。断られたら以後ずっと閉じる (同じ組み立てで二度聞かない)。`step` = 0 は上限なし。
+pub struct TokenBudget<A> {
+    step: u64,
+    ask: A,
+    state: std::sync::Mutex<BudgetState>,
+}
+
+impl<A: BudgetAsk> TokenBudget<A> {
+    pub fn new(step: u64, ask: A) -> Self {
+        Self { step, ask, state: std::sync::Mutex::new(BudgetState { limit: step, ..Default::default() }) }
+    }
+
+    pub fn step(&self) -> u64 {
+        self.step
+    }
+
+    pub fn spent(&self) -> edit_assist::Spend {
+        self.lock().spent
+    }
+
+    pub fn asks(&self) -> Vec<BudgetAskLog> {
+        self.lock().asks.clone()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, BudgetState> {
+        // 計器の状態は数の足し算だけなので、毒されても中身は使える。
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl<A: BudgetAsk> edit_assist::SpendGate for TokenBudget<A> {
+    fn record(&self, usage: &llm_client::Usage) {
+        self.lock().spent.add(usage);
+    }
+
+    async fn admit(&self) -> bool {
+        let reached = {
+            let s = self.lock();
+            if s.closed {
+                return false;
+            }
+            if self.step == 0 || s.spent.total() < s.limit {
+                return true;
+            }
+            BudgetReached { spent: s.spent, limit: s.limit, step: self.step }
+        };
+        // 聞いている間は lock を持たない (答えを待つのは作者の手)。
+        let proceed = self.ask.ask(reached).await;
+        let mut s = self.lock();
+        s.asks.push(BudgetAskLog { spent: reached.spent.total(), proceed });
+        if proceed {
+            s.limit = reached.spent.total() + self.step;
+        } else {
+            s.closed = true;
+        }
+        proceed
+    }
+}
+
 /// 1 ファイルに回したループの種類 (2026-11-24)。
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -616,12 +721,13 @@ pub fn repair_instruction(request: &str, issues: &[EditorIssue]) -> String {
 }
 
 /// 1 ファイル分のループ (spec 29 の `run_edit_loop` をそのまま使う)。終わったら一時フォルダへ書く。
-async fn edit_one<C: ToolChat>(
+async fn edit_one<C: ToolChat, G: edit_assist::SpendGate>(
     chat: &C,
     staging: &Staging,
     rel: &str,
     instruction: String,
     cancel: &AtomicBool,
+    gate: &G,
     progress: &mut (dyn FnMut(String) + Send),
 ) -> Result<EditOutcome, String> {
     let entries = editor::list_files(staging.dir());
@@ -641,13 +747,14 @@ async fn edit_one<C: ToolChat>(
     let messages = edit_assist::build_messages(&req);
     let mut session = EditSession::new(staging.dir(), rel, &kind, files, &initial);
     let mut prefixed = |line: String| progress(format!("{rel}: {line}"));
-    let out = edit_assist::run_edit_loop(
+    let out = edit_assist::run_edit_loop_gated(
         chat,
         messages,
         edit_assist::tool_specs(),
         &mut session,
         &initial,
         cancel,
+        gate,
         &mut prefixed,
     )
     .await
@@ -663,12 +770,15 @@ async fn edit_one<C: ToolChat>(
 ///   ごと止め、**書き終えたファイルは結果に残す** (止めても無駄にしない)。
 /// - 全部書き終えたら層 2 の検査。**この組み立てが生んだ**指摘 (エラーと警告) を持つ計画内の
 ///   ファイルに修復の周を 1 回ずつ。作者が持ち込んだ指摘には触れない。
-pub async fn run_build<C: ToolChat>(
+/// - 費用の関門 (`gate`) はファイルの境界と各周の前で効く。通らなければ取り消しと同じく止める
+///   ([`Stopped::Budget`]、spec 38「費用の上限」)。関門なしなら [`edit_assist::Unmetered`]。
+pub async fn run_build<C: ToolChat, G: edit_assist::SpendGate>(
     chat: &C,
     request: &str,
     plan: &[PlanItem],
     staging: &Staging,
     cancel: &AtomicBool,
+    gate: &G,
     progress: &mut (dyn FnMut(String) + Send),
 ) -> Result<BuildOutcome, Vec<String>> {
     let plan = validate_plan(plan.to_vec(), &staging.existing())?;
@@ -680,6 +790,13 @@ pub async fn run_build<C: ToolChat>(
     for (idx, item) in plan.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             out.stopped = Some(Stopped::Cancel);
+            out.not_run = rest(idx);
+            break;
+        }
+        // 雛形を置く前に聞く (止めるなら、空の雛形を変更セットに出さない)。
+        if !gate.admit().await {
+            progress(edit_assist::BUDGET_STOP_LINE.into());
+            out.stopped = Some(Stopped::Budget);
             out.not_run = rest(idx);
             break;
         }
@@ -699,7 +816,7 @@ pub async fn run_build<C: ToolChat>(
                 continue;
             }
         }
-        match edit_one(chat, staging, &item.path, file_instruction(request, &plan, idx), cancel, progress).await {
+        match edit_one(chat, staging, &item.path, file_instruction(request, &plan, idx), cancel, gate, progress).await {
             Ok(o) => {
                 out.add_usage(&o);
                 let main = LoopUsage::of(LoopKind::Main, &o);
@@ -720,7 +837,7 @@ pub async fn run_build<C: ToolChat>(
                     repaired: false,
                     template_only,
                 });
-                if matches!(stop, Some(Stopped::Cancel) | Some(Stopped::Error)) {
+                if matches!(stop, Some(Stopped::Cancel) | Some(Stopped::Error) | Some(Stopped::Budget)) {
                     out.stopped = stop;
                     out.not_run = rest(idx + 1);
                     break;
@@ -754,6 +871,12 @@ pub async fn run_build<C: ToolChat>(
             if mine.is_empty() && !untouched {
                 continue;
             }
+            // 回す周があるファイルでだけ聞く (直すものの無いファイルで聞かない)。
+            if !gate.admit().await {
+                progress(edit_assist::BUDGET_STOP_LINE.into());
+                out.stopped = Some(Stopped::Budget);
+                break;
+            }
             let instruction = if untouched {
                 progress(format!("やり直し: {path} (雛形のまま)"));
                 let idx = plan.iter().position(|p| p.path == path).unwrap_or(0);
@@ -770,7 +893,7 @@ pub async fn run_build<C: ToolChat>(
                 progress(format!("修復: {path} ({} 件)", mine.len()));
                 repair_instruction(request, &mine)
             };
-            match edit_one(chat, staging, &path, instruction, cancel, progress).await {
+            match edit_one(chat, staging, &path, instruction, cancel, gate, progress).await {
                 Ok(o) => {
                     out.add_usage(&o);
                     let f = &mut out.files[i];
@@ -784,8 +907,8 @@ pub async fn run_build<C: ToolChat>(
                     if !o.summary.trim().is_empty() {
                         f.summary = format!("{}\n(修復) {}", f.summary.trim_end(), o.summary.trim());
                     }
-                    if o.stopped == Some(Stopped::Cancel) {
-                        out.stopped = Some(Stopped::Cancel);
+                    if matches!(o.stopped, Some(Stopped::Cancel) | Some(Stopped::Budget)) {
+                        out.stopped = o.stopped;
                         break;
                     }
                 }
@@ -957,10 +1080,21 @@ mod tests {
     }
 
     fn run(chat: &Scripted, request: &str, plan: &[PlanItem], st: &Staging, cancel: &AtomicBool) -> (BuildOutcome, Vec<String>) {
+        run_gated(chat, request, plan, st, cancel, &edit_assist::Unmetered)
+    }
+
+    fn run_gated<G: edit_assist::SpendGate>(
+        chat: &Scripted,
+        request: &str,
+        plan: &[PlanItem],
+        st: &Staging,
+        cancel: &AtomicBool,
+        gate: &G,
+    ) -> (BuildOutcome, Vec<String>) {
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let mut lines = Vec::new();
         let out = rt
-            .block_on(run_build(chat, request, plan, st, cancel, &mut |l| lines.push(l)))
+            .block_on(run_build(chat, request, plan, st, cancel, gate, &mut |l| lines.push(l)))
             .expect("計画は通る");
         (out, lines)
     }
@@ -1358,12 +1492,134 @@ mod tests {
         let chat = CancelAfter(Scripted::new(sd(r#"profile: """#, r#"profile: "司書""#, "書いた")), &cancel, 3);
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let out = rt
-            .block_on(run_build(&chat, "x", &plan, &st, &cancel, &mut |_| {}))
+            .block_on(run_build(&chat, "x", &plan, &st, &cancel, &edit_assist::Unmetered, &mut |_| {}))
             .unwrap();
         assert_eq!(out.stopped, Some(Stopped::Cancel));
         assert_eq!(out.files.len(), 1, "書き終えたファイルは残る");
         assert!(out.files[0].after.contains("司書"));
         assert_eq!(out.not_run, vec!["scenarios/main.yaml".to_string()]);
+    }
+
+    // --- 費用の上限 (2026-12-01) ---
+    /// 答えを順に返し、聞かれた時点を記録する (答えが尽きたら止める)。
+    #[derive(Default)]
+    struct Answers {
+        queue: Mutex<Vec<bool>>,
+        seen: Mutex<Vec<BudgetReached>>,
+    }
+    impl Answers {
+        fn new(a: &[bool]) -> Self {
+            Self { queue: Mutex::new(a.to_vec()), ..Default::default() }
+        }
+    }
+    impl BudgetAsk for Answers {
+        async fn ask(&self, at: BudgetReached) -> bool {
+            self.seen.lock().unwrap().push(at);
+            let mut q = self.queue.lock().unwrap();
+            if q.is_empty() { false } else { q.remove(0) }
+        }
+    }
+    fn usage(prompt: u64, completion: u64) -> Usage {
+        Usage { prompt, completion, cache_read: 0, cost_usd: None }
+    }
+
+    /// 【関門の規則】累計 (入力 + 出力) が上限に届いたら 1 回聞く。続けるなら上限は「届いた時点の累計 +
+    /// 幅」へ延び、新しく使うまでは聞き直さない。断ったら以後は聞かずに閉じる。幅 0 は上限なし。
+    #[test]
+    fn token_budget_asks_once_per_crossing_and_stays_closed_after_a_no() {
+        use edit_assist::SpendGate;
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let b = TokenBudget::new(100, Answers::new(&[true, false]));
+        assert!(rt.block_on(b.admit()), "使う前は通す");
+        b.record(&usage(50, 10)); // 60
+        assert!(rt.block_on(b.admit()));
+        b.record(&usage(45, 5)); // 110 ≥ 100
+        assert!(rt.block_on(b.admit()), "1 回目は「続ける」");
+        assert!(rt.block_on(b.admit()), "新しく使うまでは聞き直さない");
+        assert_eq!(b.ask.seen.lock().unwrap().len(), 1);
+        let first = b.ask.seen.lock().unwrap()[0];
+        assert_eq!((first.spent.total(), first.limit, first.step), (110, 100, 100));
+        b.record(&usage(99, 0)); // 209 < 210 (= 110 + 100)
+        assert!(rt.block_on(b.admit()), "延びた上限は届いた時点の累計 + 幅");
+        b.record(&usage(1, 0)); // 210
+        assert!(!rt.block_on(b.admit()), "2 回目は「止める」");
+        assert!(!rt.block_on(b.admit()), "断ったら閉じたまま");
+        assert_eq!(b.ask.seen.lock().unwrap().len(), 2, "閉じた後は聞かない");
+        assert_eq!(
+            b.asks(),
+            vec![BudgetAskLog { spent: 110, proceed: true }, BudgetAskLog { spent: 210, proceed: false }]
+        );
+        assert_eq!(b.spent(), edit_assist::Spend { prompt_tokens: 195, cache_read: 0, completion_tokens: 15 });
+
+        let unlimited = TokenBudget::new(0, Answers::new(&[]));
+        unlimited.record(&usage(1_000_000_000, 0));
+        assert!(rt.block_on(unlimited.admit()), "幅 0 は上限なし");
+        assert!(unlimited.ask.seen.lock().unwrap().is_empty());
+    }
+
+    /// 【組み立てを止める】上限に届いて「止める」と答えたら、取り消しと同じく書き終えた分を残して
+    /// 止まる — ファイルの境界なら次のファイルの雛形を置かない / 周の途中ならその周の前で止まり、
+    /// 適用済みの本文は残る。どちらも残りは not_run、層 2 の修復は回さない。「続ける」なら最後まで行く。
+    #[test]
+    fn the_build_stops_at_the_budget_and_keeps_what_was_written() {
+        let plan = vec![
+            item("characters/alice.yaml", PlanAction::Create, "司書のアリス"),
+            item("characters/bob.yaml", PlanAction::Create, "庭師のボブ"),
+        ];
+        let turns = || {
+            let mut t = sd(r#"profile: """#, r#"profile: "司書""#, "書いた"); // 105 + 105 + 12 = 222
+            t.extend(sd(r#"profile: """#, r#"profile: "庭師""#, "書いた"));
+            t
+        };
+
+        // ファイルの境界で届く: alice の 3 周 (222) がちょうど上限 → bob の前で聞かれ、止める。
+        let src = scratch("budget-boundary");
+        let st = Staging::prepare(&src, &src.with_extension("st")).unwrap();
+        let chat = Scripted::new(turns());
+        let gate = TokenBudget::new(222, Answers::new(&[false]));
+        let (out, lines) = run_gated(&chat, "x", &plan, &st, &AtomicBool::new(false), &gate);
+        assert_eq!(out.stopped, Some(Stopped::Budget));
+        assert_eq!(out.files.len(), 1, "書き終えたファイルは残る");
+        assert!(out.files[0].after.contains("司書"));
+        assert_eq!(out.not_run, vec!["characters/bob.yaml".to_string()]);
+        assert!(st.read("characters/bob.yaml").is_err(), "止めたファイルの雛形は置かない");
+        assert_eq!(chat.seen.lock().unwrap().len(), 3, "止めた後は呼ばない");
+        assert!(lines.iter().any(|l| l == edit_assist::BUDGET_STOP_LINE), "{lines:?}");
+        assert_eq!(gate.asks(), vec![BudgetAskLog { spent: 222, proceed: false }]);
+        st.discard();
+
+        // 周の途中で届く: alice の 2 周 (210) で上限 200 を越え、報告の周の前で止める。sd の apply は
+        // 済んでいるので本文は書けている (適用済みを捨てない)。
+        let src = scratch("budget-round");
+        let st = Staging::prepare(&src, &src.with_extension("st")).unwrap();
+        let chat = Scripted::new(turns());
+        let gate = TokenBudget::new(200, Answers::new(&[false]));
+        let (out, _) = run_gated(&chat, "x", &plan, &st, &AtomicBool::new(false), &gate);
+        assert_eq!(out.stopped, Some(Stopped::Budget));
+        assert_eq!(out.files[0].stopped, Some(Stopped::Budget));
+        assert!(out.files[0].after.contains("司書"), "適用済みの本文は残る");
+        assert!(out.files[0].summary.contains("費用の上限"), "{}", out.files[0].summary);
+        assert_eq!(out.not_run, vec!["characters/bob.yaml".to_string()]);
+        assert_eq!(chat.seen.lock().unwrap().len(), 2, "届いた後の周は呼ばない");
+        assert_eq!(gate.asks(), vec![BudgetAskLog { spent: 210, proceed: false }]);
+        st.discard();
+
+        // 「続ける」: 上限は届いた時点 + 幅へ延び、組み立ては最後まで行く。
+        let src = scratch("budget-continue");
+        let st = Staging::prepare(&src, &src.with_extension("st")).unwrap();
+        let chat = Scripted::new(turns());
+        let gate = TokenBudget::new(200, Answers::new(&[true, true]));
+        let (out, _) = run_gated(&chat, "x", &plan, &st, &AtomicBool::new(false), &gate);
+        assert_eq!(out.stopped, None);
+        assert_eq!(out.files.len(), 2);
+        assert!(out.files[1].after.contains("庭師"));
+        // 210 で 1 回目 (上限 → 410)、bob の 2 周目の後 (222 + 210 = 432) で 2 回目。
+        assert_eq!(
+            gate.asks(),
+            vec![BudgetAskLog { spent: 210, proceed: true }, BudgetAskLog { spent: 432, proceed: true }]
+        );
+        assert_eq!(gate.spent().total(), out.prompt_tokens + out.completion_tokens, "関門の累計 = 結果の合計");
+        st.discard();
     }
 
     #[test]

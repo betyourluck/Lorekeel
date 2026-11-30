@@ -115,7 +115,8 @@ try {
         $report = Join-Path $OutDir "$name.json"
         $stdout = Join-Path $OutDir "$name.stdout.txt"
         $stderr = Join-Path $OutDir "$name.stderr.txt"
-        $argLine = "build `"$work`" `"$req`" --report `"$report`""
+        # 測るのは組み立ての素の費用なので、費用の上限 (既定 200 万トークン、2026-12-01) は外す。
+        $argLine = "build `"$work`" `"$req`" --budget 0 --report `"$report`""
         $t0 = Get-Date
         Write-Host ("[run] {0} ... ({1})" -f $name, $t0.ToString('HH:mm:ss'))
         # 標準出力はファイルへ直に繋ぐ (PowerShell のパイプを通すと日本語が文字化けしうる)。

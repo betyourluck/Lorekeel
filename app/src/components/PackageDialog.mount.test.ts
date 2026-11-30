@@ -155,6 +155,17 @@ describe("パッケージ一覧 — 削除の確認", () => {
     expect(game.confirmDialog).toBeNull();
   });
 
+  it("断ることに意味がある確認はキャンセルの文言を書ける (費用の上限の「止める」、spec 38)", async () => {
+    const w = mountWith(ConfirmDialog, {}, {});
+    const game = useGameStore();
+    game.confirmDialog = { message: "上限です", confirmLabel: "続ける", cancelLabel: "止める" };
+    await flushPromises();
+    expect(w.findAll("button").map((b) => b.text())).toEqual(["止める", "続ける"]);
+    game.confirmDialog = { message: "既定", confirmLabel: "OK" };
+    await flushPromises();
+    expect(w.findAll("button").map((b) => b.text())).toEqual(["キャンセル", "OK"]);
+  });
+
   it("セーブの無いパッケージは確認なしで外す (従来どおり)", async () => {
     const { w, game, deleted } = await openLocalWithSaves();
     await rows(w)[1].trigger("click");

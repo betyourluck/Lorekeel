@@ -1,4 +1,6 @@
 import type { UsageSnapshot } from "../usage";
+import { budgetCost, formatTokens, formatUsd, pricingFor, readBuildBudget } from "../usage";
+import { loadAiProfiles } from "../aiProfiles";
 import { defineStore } from "pinia";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { tableHooks, transport } from "../transport";
@@ -44,7 +46,7 @@ import type {
   SlotView,
   MapView,
   FactView,
-  FactsOpView, EditAssistView, BuildPlanItem, BuildPlanView, BuildView, BuildApplyView } from "../types/api";
+  FactsOpView, EditAssistView, BuildPlanItem, BuildPlanView, BuildView, BuildApplyView, BudgetReached } from "../types/api";
 
 // d100 ロールアンダーの成功度 (spec 16) の表示ラベル。内部 id は英語 (ログ検索・セーブ安定)、
 // 表示はこの言語表で差し替え可能。未知 id は素通し (前方互換)。
@@ -384,6 +386,8 @@ function loadEditorFontStep(): number {
   const v = Number(localStorage.getItem(EDITOR_FONT_KEY));
   return Number.isInteger(v) && v >= 0 && v <= 2 ? v : 1; // 既定 = 中
 }
+// spec 38「費用の上限」: 組み立て 1 回で使うトークン (入力 + 出力) の上限。計画の画面で変える。
+const BUILD_BUDGET_KEY = "kataribe.buildBudgetTokens";
 const MSG_COLOR_KEY = "kataribe.msgColor";
 const MSG_SHADOW_KEY = "kataribe.msgShadow";
 const AUTHORED_COLOR_KEY = "kataribe.authoredColor";
@@ -654,6 +658,8 @@ interface GameState {
   logToast: string;
   /** エディタ本文の文字サイズ段 (0=小 1=中 2=大)。localStorage 永続・既定は中。 */
   editorFontStep: number;
+  /** 組み立て 1 回の費用の上限 (トークン = 入力 + 出力、spec 38「費用の上限」)。localStorage 永続・既定 200 万。 */
+  buildBudget: number;
   /** 改名の要求 (エディタヘッダの F2 / ダブルクリック → StatePanel が行内編集を開く)。
    *  **名前を打つ場所は一覧の行だけ**に保つための橋渡し — 入力欄が二箇所にあると
    *  確定/取り消しの流儀が割れる。処理したら null に戻す。 */
@@ -753,6 +759,8 @@ export interface ConfirmDialogState {
   message: string;
   confirmLabel: string;
   altLabel?: string;
+  /** キャンセルの文言 (既定「キャンセル」)。断ることに意味がある確認 (費用の上限の「止める」) で書く。 */
+  cancelLabel?: string;
   noCancel?: boolean;
 }
 
@@ -836,6 +844,7 @@ export const useGameStore = defineStore("game", {
       logDir: loadLogDir(),
       logToast: "",
       editorFontStep: loadEditorFontStep(),
+      buildBudget: readBuildBudget(localStorage.getItem(BUILD_BUDGET_KEY)),
       editorRenameRequest: null,
       editor: freshEditorState(),
       llmModel: "",
@@ -1594,6 +1603,11 @@ ${body}`, t("rename.ok"), true);
       this.editorFontStep = Math.min(2, Math.max(0, Math.round(step)));
       localStorage.setItem(EDITOR_FONT_KEY, String(this.editorFontStep));
     },
+    /** 組み立ての費用の上限を変える (即座に永続。10 万未満・数でない値は既定へ)。 */
+    setBuildBudget(v: unknown) {
+      this.buildBudget = readBuildBudget(v);
+      localStorage.setItem(BUILD_BUDGET_KEY, String(this.buildBudget));
+    },
 
     /** 補完語彙の更新 (spec 28 Phase C)。失敗は沈黙 (補完が出ないだけ — 編集は止めない)。 */
     async refreshEditorVocab() {
@@ -1827,7 +1841,7 @@ ${body}`, t("rename.ok"), true);
       b.error = "";
       b.result = null;
       try {
-        const v = await invoke<BuildView>("build_run", { request: b.request, plan: b.plan });
+        const v = await invoke<BuildView>("build_run", { request: b.request, plan: b.plan, budget: this.buildBudget });
         b.result = v;
         b.selected = v.files.filter((f) => f.changed && !f.template_only).map((f) => f.path);
         b.expanded = "";
@@ -1836,6 +1850,40 @@ ${body}`, t("rename.ok"), true);
         b.error = String(e);
         b.phase = "planned"; // 計画は残す (直して実行し直せる)
         this.logToast = t("build.failed", { error: String(e) });
+      }
+    },
+    /**
+     * 組み立てが費用の上限に届いた (`edit-build-budget`、spec 38「費用の上限」)。累計と、単価が登録されて
+     * いれば見積もり額を見せて「続ける / 止める」を聞き、答えを backend へ返す (返すまで組み立ては待つ)。
+     * 幕・Esc も止める。
+     */
+    async onBuildBudget(at: BudgetReached) {
+      const b = this.editor.build;
+      const cost = budgetCost(at.spent, pricingFor(b.model, loadAiProfiles()));
+      const total = at.spent.prompt_tokens + at.spent.completion_tokens;
+      const message = t("build.budgetAsk", {
+        limit: formatTokens(at.limit),
+        prompt: formatTokens(at.spent.prompt_tokens),
+        cached: formatTokens(at.spent.cache_read),
+        completion: formatTokens(at.spent.completion_tokens),
+        total: formatTokens(total),
+        cost: cost.kind === "estimated" ? t("build.budgetCost", { usd: formatUsd(cost.usd) }) : "",
+        step: formatTokens(at.step),
+      });
+      const proceed = await new Promise<boolean>((resolve) => {
+        openConfirm(
+          this,
+          { message, confirmLabel: t("build.budgetContinue"), cancelLabel: t("build.budgetStop") },
+          (c) => resolve(c === "ok"),
+        );
+      });
+      b.log.push(
+        proceed ? t("build.budgetContinued", { next: formatTokens(total + at.step) }) : t("build.budgetStopped"),
+      );
+      try {
+        await invoke("build_budget_reply", { proceed });
+      } catch (e) {
+        this.logToast = String(e);
       }
     },
     async cancelBuild() {

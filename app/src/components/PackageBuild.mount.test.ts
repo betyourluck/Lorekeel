@@ -6,18 +6,21 @@
  * - 適用したら一覧・層 2・語彙を取り直し、開いているファイルが書き換わったら読み直す
  * - 組み立ての最中は編集モード全体が止まる (保存・作成・出る・対象の切り替え = 決定 10)
  * - 未保存の変更があると、計画の前に保存を聞く (決定 11)
+ * - 費用の上限 (2026-12-01): 計画の画面で直した上限が組み立てに渡り、上限に届いたら続けるか聞いて
+ *   答えを backend へ返す (金額は単価の登録があるときだけ添える)
  *
  * Red の確かめ方: `removePlanItem` の splice を外す / 既定の選択から `template_only` の除外を外す
  * → 1 本目 / 適用後の読み直しか `refreshEditorIssues` を外す → 2 本目 / `saveEditorFile` の
  * `buildLocked` か `exitEditor` の busy 判定を外す → 3 本目 / `planBuild` の
- * `settleUnsavedForBuild` を外す → 4 本目。
+ * `settleUnsavedForBuild` を外す → 4 本目。`runBuild` の `budget` を外す / `onBuildBudget` の
+ * `build_budget_reply` を外すか答えを反転する / `cancelLabel` を渡さない → 5 本目。
  */
 import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
 
 import { useGameStore } from "../stores/game";
 import { ipcCalls, mountWith } from "../test/mount";
-import type { BuildPlanView, BuildView } from "../types/api";
+import type { BudgetReached, BuildPlanView, BuildView } from "../types/api";
 import EditAssistPanel from "./EditAssistPanel.vue";
 
 const PLAN: BuildPlanView = {
@@ -112,6 +115,7 @@ describe("AI でパッケージを組む (spec 38 Phase D)", () => {
     expect(ran).toEqual({
       request: REQUEST,
       plan: [PLAN.items[0], { ...PLAN.items[1], instruction: "約束の伏線 (丘の樫の木)" }],
+      budget: 2_000_000, // 費用の上限の既定
     });
 
     // 変更セット: 雛形のまま終わったファイルは既定で選ばない。
@@ -228,5 +232,90 @@ describe("AI でパッケージを組む (spec 38 Phase D)", () => {
     expect(planned).toBeGreaterThan(save); // 保存してから計画する
     expect(ipcCalls[save].args).toMatchObject({ relPath: "scenarios/main.yaml", text: "edited" });
     expect(game.editor.build.phase).toBe("planned");
+  });
+
+  it("費用の上限: 計画の画面の値が組み立てに渡り、届いたら続けるか聞いて答えを返す", async () => {
+    let release: (v: BuildView) => void = () => {};
+    const w = mountWith(EditAssistPanel, {}, {
+      build_plan: () => plan(),
+      build_run: () =>
+        new Promise<BuildView>((r) => {
+          release = r;
+        }),
+      build_budget_reply: () => null,
+    });
+    // 単価の登録 (計画係のモデルと同じ id) があれば、確認に見積もり額が添えられる。
+    localStorage.setItem(
+      "kataribe.aiModelProfiles",
+      JSON.stringify([
+        {
+          id: "p1",
+          name: "Fake",
+          model: "fake-model",
+          baseUrl: "",
+          apiKey: "",
+          pricing: { inputPerMtokUsd: 3, cacheReadPerMtokUsd: 0.3, outputPerMtokUsd: 15 },
+        },
+      ]),
+    );
+    const game = await openPackageMode(w);
+    await w.find('[data-testid="build-plan"]').trigger("click");
+    await flushPromises();
+
+    // 上限の欄: 区切りつきで打てて、永続する。打ち損じ (10 万未満) は既定へ戻り、欄も戻る。
+    const input = w.find('[data-testid="build-budget"]');
+    expect((input.element as HTMLInputElement).value).toBe("2000000");
+    await input.setValue("12");
+    await input.trigger("change");
+    expect(game.buildBudget).toBe(2_000_000);
+    expect((input.element as HTMLInputElement).value).toBe("2000000");
+    await input.setValue("500,000");
+    await input.trigger("change");
+    expect(game.buildBudget).toBe(500_000);
+    expect(localStorage.getItem("kataribe.buildBudgetTokens")).toBe("500000");
+
+    await w.find('[data-testid="build-run"]').trigger("click");
+    await flushPromises();
+    expect(ipcCalls.find((c) => c.cmd === "build_run")?.args?.budget).toBe(500_000);
+    expect((w.find('[data-testid="build-budget"]').element as HTMLInputElement).disabled).toBe(true);
+
+    // 上限に届いた (edit-build-budget → App.vue が onBuildBudget へ渡す)。
+    const at: BudgetReached = {
+      spent: { prompt_tokens: 500_000, cache_read: 400_000, completion_tokens: 10_000 },
+      limit: 500_000,
+      step: 500_000,
+    };
+    const first = game.onBuildBudget(at);
+    await flushPromises();
+    const d = game.confirmDialog!;
+    expect(d.message).toContain("500,000");
+    expect(d.message).toContain("510,000"); // 計 = 入力 + 出力
+    // (500,000 − 400,000) × 3 + 400,000 × 0.3 + 10,000 × 15 (/1M) = 0.3 + 0.12 + 0.15
+    expect(d.message).toContain("$0.5700");
+    expect(d.confirmLabel).toBe("続ける");
+    expect(d.cancelLabel).toBe("止める");
+    expect(ipcCalls.some((c) => c.cmd === "build_budget_reply")).toBe(false); // 答えるまで返さない
+    game.resolveConfirm(true);
+    await first;
+    expect(ipcCalls.filter((c) => c.cmd === "build_budget_reply").map((c) => c.args)).toEqual([{ proceed: true }]);
+    const log = game.editor.build.log;
+    expect(log[log.length - 1]).toContain("1,010,000"); // 次に聞く累計 = 届いた時点 + 幅
+
+    // 2 回目は止める (幕・Esc と同じ答え)。単価の登録が無ければ金額は添えない。
+    localStorage.removeItem("kataribe.aiModelProfiles");
+    const second = game.onBuildBudget({ ...at, spent: { ...at.spent, prompt_tokens: 1_000_000 } });
+    await flushPromises();
+    expect(game.confirmDialog!.message).not.toContain("$");
+    game.resolveConfirm(false);
+    await second;
+    expect(ipcCalls.filter((c) => c.cmd === "build_budget_reply").map((c) => c.args)).toEqual([
+      { proceed: true },
+      { proceed: false },
+    ]);
+
+    // 組み立ては上限で止まった結果を返す。
+    release({ ...view(), stopped: "budget", not_run: ["memoria/promise.yaml"] });
+    await flushPromises();
+    expect(w.find('[data-testid="build-result"]').text()).toContain("費用の上限で止めました");
   });
 });

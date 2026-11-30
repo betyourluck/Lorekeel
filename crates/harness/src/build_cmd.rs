@@ -1,13 +1,15 @@
 //! spec 38 Phase B: `play build` — AI でパッケージを組む (CLI)。
 //!
 //! ```text
-//! play build <パッケージのフォルダ> <依頼…> [--plan-only] [--write] [--report <path.json>]
+//! play build <パッケージのフォルダ> <依頼…> [--plan-only] [--write] [--budget <N>] [--report <path.json>]
 //! ```
 //!
 //! GUI と同じ harness の部品 ([`harness::package_build`]) をそのまま回す: 計画 → 一時フォルダで
 //! 1 ファイルずつ → パッケージ全体の検査と修復 → (`--write` のときだけ) ディスクへ適用。
 //! 既定は**ディスクに書かない** (`play edit` と同じ)。`--plan-only` は計画だけ出して止まる。
 //! `--report` は測定用の JSON (計画・却下理由・ファイルごとの結果・利用量) を書く。
+//! `--budget` は費用の上限 (トークン = 入力 + 出力、既定 [`pb::DEFAULT_BUILD_BUDGET`]、`0` = 上限なし)。
+//! 届いたら聞かずに止まる ([`pb::StopAtLimit`] — 測定の道具から回すので端末の入力を当てにしない)。
 //! モデルは `EDITOR_LLM_*` > `LLM_*` (spec 38 決定 14)。
 //!
 //! 終了コード: 0 = 通った / 1 = 計画が立たない・書けなかった・止まった・エラーが残った / 2 = 使い方。
@@ -23,7 +25,7 @@ use llm_client::{LlmClient, LlmConfig, LlmLedger};
 use serde::Serialize;
 
 pub(crate) const USAGE: &str =
-    "使い方: play build <パッケージのフォルダ> <依頼…> [--plan-only] [--write] [--report <path.json>]";
+    "使い方: play build <パッケージのフォルダ> <依頼…> [--plan-only] [--write] [--budget <N>] [--report <path.json>]";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct BuildArgs {
@@ -32,12 +34,15 @@ pub(crate) struct BuildArgs {
     pub plan_only: bool,
     pub write: bool,
     pub report: Option<PathBuf>,
+    /// 費用の上限 (トークン)。0 = 上限なし。
+    pub budget: u64,
 }
 
 /// 引数を読む (純関数)。フラグはどこに置いてもよい。**知らない `--…` は拒否する** — 打ち間違えた
 /// フラグ (`--writ`) が依頼文の一部としてモデルへ送られ、しかも書き込まれないまま終わるのを防ぐ。
 pub(crate) fn parse_args(args: &[String]) -> Result<BuildArgs, String> {
     let (mut plan_only, mut write, mut report) = (false, false, None);
+    let mut budget = pb::DEFAULT_BUILD_BUDGET;
     let mut pos: Vec<&str> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -47,6 +52,14 @@ pub(crate) fn parse_args(args: &[String]) -> Result<BuildArgs, String> {
             "--report" => {
                 let v = args.get(i + 1).ok_or("--report の後に書き出す JSON のパスを指定してください")?;
                 report = Some(PathBuf::from(v));
+                i += 1;
+            }
+            "--budget" => {
+                let v = args.get(i + 1).ok_or("--budget の後に上限のトークン数を指定してください (0 = 上限なし)")?;
+                budget = v
+                    .replace(['_', ','], "")
+                    .parse()
+                    .map_err(|_| format!("--budget はトークン数 (0 以上の整数) で指定してください: {v}"))?;
                 i += 1;
             }
             a if a.starts_with("--") => return Err(format!("知らないオプションです: {a}")),
@@ -64,7 +77,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<BuildArgs, String> {
     if request.trim().is_empty() {
         return Err("依頼が空です".into());
     }
-    Ok(BuildArgs { root: PathBuf::from(pos[0]), request, plan_only, write, report })
+    Ok(BuildArgs { root: PathBuf::from(pos[0]), request, plan_only, write, report, budget })
 }
 
 /// 組み立ての集計 (測定と終了コードの素)。
@@ -166,9 +179,17 @@ struct Report<'a> {
     tally: Option<Tally>,
     #[serde(skip_serializing_if = "Option::is_none")]
     applied: Option<&'a ApplyReport>,
+    /// 費用の上限 (幅と、届いた時点の累計と答え)。
+    budget: BudgetLog,
     /// 計画の呼び出しも含む全リクエストの利用量。
     ledger: LlmLedger,
     elapsed_secs: f64,
+}
+
+#[derive(Serialize, Default)]
+struct BudgetLog {
+    step: u64,
+    asks: Vec<pb::BudgetAskLog>,
 }
 
 fn write_report(path: Option<&Path>, r: &Report<'_>) {
@@ -236,6 +257,7 @@ async fn body(
         outcome: None,
         tally: None,
         applied: None,
+        budget: BudgetLog { step: a.budget, asks: vec![] },
         ledger: LlmLedger::default(),
         elapsed_secs: 0.0,
     };
@@ -264,7 +286,8 @@ async fn body(
     }
 
     let cancel = AtomicBool::new(false);
-    let outcome = match pb::run_build(client, &a.request, &planned.items, staging, &cancel, &mut |l| {
+    let gate = pb::TokenBudget::new(a.budget, pb::StopAtLimit);
+    let outcome = match pb::run_build(client, &a.request, &planned.items, staging, &cancel, &gate, &mut |l| {
         eprintln!("  > {l}")
     })
     .await
@@ -327,6 +350,12 @@ async fn body(
     if let Some(s) = outcome.stopped {
         println!("組み立ては途中で止まりました: {s:?}");
     }
+    if outcome.stopped == Some(harness::edit_assist::Stopped::Budget) {
+        println!(
+            "(費用の上限 {} トークンに届きました。上げるなら --budget <N>、外すなら --budget 0)",
+            a.budget
+        );
+    }
     if !outcome.package_issues.is_empty() {
         println!("\nパッケージ全体の検査 (この組み立てで生まれ、修復しても残ったもの):");
         for i in &outcome.package_issues {
@@ -382,6 +411,7 @@ async fn body(
     report.outcome = Some(&outcome);
     report.tally = Some(t);
     report.applied = applied.as_ref();
+    report.budget.asks = gate.asks();
     report.ledger = ledger;
     report.elapsed_secs = t0.elapsed().as_secs_f64();
     write_report(a.report.as_deref(), &report);
@@ -411,6 +441,7 @@ mod tests {
                 plan_only: false,
                 write: true,
                 report: Some("r.json".into()),
+                budget: pb::DEFAULT_BUILD_BUDGET,
             }
         );
         // 打ち間違えたフラグは依頼文に混ぜない (モデルへ送られ、しかも書かれない)。
@@ -420,6 +451,11 @@ mod tests {
         assert!(parse_args(&s(&["pkg"])).is_err(), "依頼が無い");
         assert!(parse_args(&s(&["pkg", "  "])).is_err(), "依頼が空白だけ");
         assert!(parse_args(&s(&["pkg", "x", "--plan-only"])).unwrap().plan_only);
+        // 費用の上限: 区切りの _ と , は読み飛ばす・0 は上限なし・数でなければ使い方の誤り。
+        assert_eq!(parse_args(&s(&["pkg", "x", "--budget", "3_000,000"])).unwrap().budget, 3_000_000);
+        assert_eq!(parse_args(&s(&["pkg", "--budget", "0", "x"])).unwrap().budget, 0);
+        assert!(parse_args(&s(&["pkg", "x", "--budget", "たくさん"])).is_err());
+        assert!(parse_args(&s(&["pkg", "x", "--budget"])).is_err());
     }
 
     fn diag(sev: &str) -> Diag {

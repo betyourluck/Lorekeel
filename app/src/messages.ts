@@ -936,6 +936,7 @@ export const messages = {
       stopped_repeat: "同じ呼び出しが繰り返されたので打ち切りました",
       stopped_cancel: "取り消しました (途中までの変更は入っています)",
       stopped_error: "AI の呼び出しが失敗したので打ち切りました (途中までの変更は入っています)",
+      stopped_budget: "費用の上限で止めました (途中までの変更は入っています)",
       stats: "{model} / {iterations} 周 / 入力 {prompt} tok (キャッシュ {cached}) / 出力 {completion} tok",
     },
     build: {
@@ -969,6 +970,18 @@ export const messages = {
       stopped_error: "AI の呼び出しが失敗したので止めました (書き終えたファイルは変更セットに残っています)",
       stopped_limit: "上限に達したので止めました",
       stopped_repeat: "同じ呼び出しが繰り返されたので止めました",
+      stopped_budget: "費用の上限で止めました (書き終えたファイルは変更セットに残っています)",
+      budgetLabel: "費用の上限",
+      budgetUnit: "トークン",
+      budgetTitle:
+        "組み立て 1 回で使うトークン (入力 + 出力) の上限。届いたら続けるか聞きます。キャッシュ読みも数えるので、金額に対しては多めに数えます (10 万未満は既定の 200 万に戻ります)",
+      budgetAsk:
+        "組み立てのトークンが上限 ({limit}) に届きました。\n\nここまで: 入力 {prompt} (うちキャッシュ読み {cached}) / 出力 {completion} = 計 {total}{cost}\n\n続けると、あと {step} 使ったところでまた聞きます。止めると、書き終えたファイルは変更セットに残ります (途中のファイルも、そこまでの変更は残ります)。",
+      budgetCost: " (見積もり {usd})",
+      budgetContinue: "続ける",
+      budgetStop: "止める",
+      budgetContinued: "(費用の上限: 続けます — 次は計 {next} で聞きます)",
+      budgetStopped: "(費用の上限: 止めます)",
       failedFile: "書けなかったファイル: {file}",
       notRun: "止めたので書いていないファイル: {files}",
       issuesLeft: "この組み立てで生まれ、修復しても残った指摘:",
@@ -1999,6 +2012,7 @@ export const messages = {
       stopped_repeat: "Stopped because the same call kept repeating",
       stopped_cancel: "Cancelled (changes so far are kept)",
       stopped_error: "Stopped because the AI call failed (changes so far are kept)",
+      stopped_budget: "Stopped at the cost limit (changes so far are kept)",
       stats: "{model} / {iterations} rounds / input {prompt} tok (cached {cached}) / output {completion} tok",
     },
     build: {
@@ -2032,6 +2046,18 @@ export const messages = {
       stopped_error: "Stopped because the AI call failed (finished files remain in the change set)",
       stopped_limit: "Stopped at the limit",
       stopped_repeat: "Stopped because the same call kept repeating",
+      stopped_budget: "Stopped at the cost limit (finished files remain in the change set)",
+      budgetLabel: "Cost limit",
+      budgetUnit: "tokens",
+      budgetTitle:
+        "The most tokens (input + output) one build may use. When it is reached you are asked whether to continue. Cache reads count in full, so this overstates the cost (below 100,000 falls back to the default 2,000,000)",
+      budgetAsk:
+        "The build has reached its token limit ({limit}).\n\nSo far: input {prompt} (cache reads {cached}) / output {completion} = {total} in total{cost}\n\nIf you continue, you will be asked again after another {step}. If you stop, finished files remain in the change set (a file in progress keeps its changes so far).",
+      budgetCost: " (estimated {usd})",
+      budgetContinue: "Continue",
+      budgetStop: "Stop",
+      budgetContinued: "(Cost limit: continuing — next check at {next} in total)",
+      budgetStopped: "(Cost limit: stopping)",
       failedFile: "Could not write: {file}",
       notRun: "Not written because it was stopped: {files}",
       issuesLeft: "Issues this build introduced that remained after repair:",

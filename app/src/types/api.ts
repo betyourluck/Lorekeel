@@ -539,7 +539,7 @@ export interface EditAssistView {
   prompt_tokens: number;
   completion_tokens: number;
   cache_read: number;
-  stopped: "limit" | "repeat" | "cancel" | "error" | null;
+  stopped: "limit" | "repeat" | "cancel" | "error" | "budget" | null;
   model: string;
 }
 
@@ -576,7 +576,7 @@ export interface BuiltFileView {
   iterations: number;
   summary: string;
   diagnostics: EditAssistView["diagnostics"];
-  stopped?: "limit" | "repeat" | "cancel" | "error";
+  stopped?: "limit" | "repeat" | "cancel" | "error" | "budget";
   diff: string;
   after: string;
 }
@@ -595,8 +595,16 @@ export interface BuildView {
   prompt_tokens: number;
   completion_tokens: number;
   cache_read: number;
-  stopped?: "limit" | "repeat" | "cancel" | "error";
+  stopped?: "limit" | "repeat" | "cancel" | "error" | "budget";
   model: string;
+}
+
+/** spec 38「費用の上限」: `edit-build-budget` イベントの中身 (backend `BudgetReached`)。累計 (入力 + 出力) が
+ *  `limit` に届いた。続けると次は「届いた時点の累計 + `step`」で聞かれる。 */
+export interface BudgetReached {
+  spent: { prompt_tokens: number; cache_read: number; completion_tokens: number };
+  limit: number;
+  step: number;
 }
 
 /** spec 38 `build_apply` の返り。`files` は書いた後のファイル一覧。 */

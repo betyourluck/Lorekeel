@@ -6,7 +6,19 @@
  * 画面に出る — どちらも間違った金額で、無いより悪い。
  */
 import { describe, expect, it } from "vitest";
-import { costOf, formatUsd, imageTokensLabel, parsePricing, pricingFor, readPricing, type LlmLedger } from "./usage";
+import {
+  budgetCost,
+  costOf,
+  DEFAULT_BUILD_BUDGET,
+  formatUsd,
+  imageTokensLabel,
+  MAX_BUILD_BUDGET,
+  parsePricing,
+  pricingFor,
+  readBuildBudget,
+  readPricing,
+  type LlmLedger,
+} from "./usage";
 
 const P = { inputPerMtokUsd: 3, cacheReadPerMtokUsd: 0.3, outputPerMtokUsd: 15 };
 const ledger = (o: Partial<LlmLedger>): LlmLedger => ({
@@ -81,5 +93,32 @@ describe("表示", () => {
     expect(imageTokensLabel({ requests: 2, count: 2, prompt_tokens: 0, completion_tokens: 0, elapsed_sec: 24 })).toBe("-");
     expect(imageTokensLabel({ requests: 1, count: 1, prompt_tokens: 272, completion_tokens: 1056, elapsed_sec: 24.8 })).toBe("272 / 1,056");
     expect(imageTokensLabel({ requests: 0, count: 0, prompt_tokens: 0, completion_tokens: 0, elapsed_sec: 0 })).toBe("0 / 0");
+  });
+});
+
+/**
+ * spec 38「費用の上限」: 組み立ての上限の読み取りと、確認に添える金額。上限が 0 や 1 桁に化けると
+ * 組み立てが 1 周ごとに止まり、金額が申告扱いや部分見積もりになると間違った額が確認に出る。
+ */
+describe("組み立ての費用の上限", () => {
+  it("10 万未満・数でない値は既定、区切りは読み飛ばし、大きすぎる値は頭打ち", () => {
+    expect(readBuildBudget(null)).toBe(DEFAULT_BUILD_BUDGET);
+    expect(readBuildBudget("")).toBe(DEFAULT_BUILD_BUDGET);
+    expect(readBuildBudget("たくさん")).toBe(DEFAULT_BUILD_BUDGET);
+    expect(readBuildBudget(0)).toBe(DEFAULT_BUILD_BUDGET);
+    expect(readBuildBudget(99_999)).toBe(DEFAULT_BUILD_BUDGET);
+    expect(readBuildBudget(NaN)).toBe(DEFAULT_BUILD_BUDGET);
+    expect(readBuildBudget("3,000,000")).toBe(3_000_000);
+    expect(readBuildBudget("500_000")).toBe(500_000);
+    expect(readBuildBudget(1_234_567.8)).toBe(1_234_567);
+    expect(readBuildBudget(1e30)).toBe(MAX_BUILD_BUDGET);
+  });
+  it("金額は累計を見積もりに通す (単価が無ければ出さない)", () => {
+    const spent = { prompt_tokens: 2_000_000, cache_read: 1_500_000, completion_tokens: 40_000 };
+    // (2,000,000 − 1,500,000) × 3 + 1,500,000 × 0.3 + 40,000 × 15 = 1.5 + 0.45 + 0.6 (USD)
+    const c = budgetCost(spent, P);
+    expect(c.kind).toBe("estimated");
+    expect(c.kind === "estimated" && c.usd).toBeCloseTo(2.55, 6);
+    expect(budgetCost(spent, undefined)).toEqual({ kind: "none" });
   });
 });

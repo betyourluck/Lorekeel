@@ -94,6 +94,44 @@ export function pricingFor(modelId: string, profiles: { model: string; pricing?:
   return profiles.find((p) => p.pricing && p.model.trim() === id)?.pricing;
 }
 
+/**
+ * spec 38「費用の上限」: 組み立て 1 回で使うトークン (入力 + 出力) の上限。既定は backend の
+ * `DEFAULT_BUILD_BUDGET` と同じ 200 万。10 万未満・数でない値は既定へ (0 や桁の打ち損じで組み立てが
+ * 1 周ごとに止まらないように)、大きすぎる値は 1 兆で頭打ち (JSON の u64 に収める)。
+ */
+export const DEFAULT_BUILD_BUDGET = 2_000_000;
+export const MIN_BUILD_BUDGET = 100_000;
+export const MAX_BUILD_BUDGET = 1_000_000_000_000;
+export function readBuildBudget(v: unknown): number {
+  const n = typeof v === "number" ? v : typeof v === "string" ? Number(v.replace(/[,_\s]/g, "")) : NaN;
+  if (!Number.isFinite(n) || n < MIN_BUILD_BUDGET) return DEFAULT_BUILD_BUDGET;
+  return Math.min(Math.floor(n), MAX_BUILD_BUDGET);
+}
+
+/** 組み立ての累計 (backend `harness::edit_assist::Spend`)。 */
+export interface BuildSpend {
+  /** 総入力 (キャッシュ読みを含む)。 */
+  prompt_tokens: number;
+  cache_read: number;
+  completion_tokens: number;
+}
+
+/** 費用の確認に添える金額。累計を ledger の形にして `costOf` に通す (申告は無い = 見積もりだけ。
+ *  単価の登録が無ければ none = 金額は出さない、spec 30 決定 1)。 */
+export function budgetCost(spent: BuildSpend, pricing?: Pricing): CostView {
+  return costOf(
+    {
+      requests: 1,
+      prompt_tokens: spent.prompt_tokens,
+      cache_read_tokens: spent.cache_read,
+      completion_tokens: spent.completion_tokens,
+      reported_cost_usd: 0,
+      reported_cost_requests: 0,
+    },
+    pricing,
+  );
+}
+
 /** 金額の表示 (spec 30 未決 1 の暫定: 1 ドル未満は 4 桁、以上は 2 桁、極小は下限を告げる)。 */
 export function formatUsd(usd: number): string {
   if (usd === 0) return "$0";

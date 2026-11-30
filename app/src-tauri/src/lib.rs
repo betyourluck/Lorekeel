@@ -1170,6 +1170,9 @@ struct BuildCancel(std::sync::atomic::AtomicBool);
 /// 実行から適用までの変更セット (一度に 1 つ)。
 struct BuildJobState(Mutex<Option<build_job::BuildJob>>);
 
+/// 費用の確認の答えを待つ受け口 (spec 38「費用の上限」、一度に 1 つ)。
+struct BuildBudgetReply(build_job::BudgetReplySlot);
+
 /// 計画と組み立ては一度に 1 つ (どちらも LLM を回し、組み立ては一時フォルダを作る)。
 static BUILDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1271,15 +1274,22 @@ async fn build_plan(
 /// 一時フォルダは `app_data/build_staging/run_*` に作り、結果は変更セットとして持つ — **ディスク
 /// には書かない** (書くのは `build_apply`)。進行は `edit-build-progress` イベント (1 行ずつ、
 /// ファイルの切り替わりは `▶ path (新規|変更)`)。前の変更セットはここで捨てる (一度に 1 つ)。
+///
+/// 費用の上限 (spec 38「費用の上限」): 累計 (入力 + 出力) が `budget` の幅に届くたびに
+/// `edit-build-budget` イベント (`BudgetReached`) を出し、`build_budget_reply` の答えを待つ。
+/// `budget` = 0 は既定 ([`harness::package_build::DEFAULT_BUILD_BUDGET`])。
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn build_run(
     app: tauri::AppHandle,
     request: String,
     plan: Vec<harness::package_build::PlanItem>,
+    budget: u64,
     session: tauri::State<'_, SharedSession>,
     editor_root: tauri::State<'_, EditorRoot>,
     job: tauri::State<'_, BuildJobState>,
     cancel: tauri::State<'_, BuildCancel>,
+    reply: tauri::State<'_, BuildBudgetReply>,
 ) -> Result<build_job::BuildView, String> {
     use tauri::Emitter;
     let root = build_preflight(&session, &editor_root, &request).await?;
@@ -1296,8 +1306,20 @@ async fn build_run(
     let mut progress = |line: String| {
         let _ = app.emit("edit-build-progress", line);
     };
+    let step = if budget == 0 { harness::package_build::DEFAULT_BUILD_BUDGET } else { budget };
+    let gate = harness::package_build::TokenBudget::new(
+        step,
+        build_job::SlotAsk {
+            slot: &reply.0,
+            cancel: &cancel.0,
+            announce: |at| {
+                let _ = app.emit("edit-build-budget", at);
+            },
+        },
+    );
     let t0 = std::time::Instant::now();
-    let result = harness::package_build::run_build(&client, &request, &plan, &staging, &cancel.0, &mut progress).await;
+    let result =
+        harness::package_build::run_build(&client, &request, &plan, &staging, &cancel.0, &gate, &mut progress).await;
     let head = || build_job::LogHead {
         root: root.display().to_string(),
         model_id: model.clone(),
@@ -1310,7 +1332,15 @@ async fn build_run(
             let msg = format!("計画を受け付けられませんでした:\n{}", errs.join("\n"));
             write_build_log(
                 &app,
-                &build_job::run_log(head(), &plan, None, client.usage_ledger(), elapsed_ms, Some(msg.clone())),
+                &build_job::run_log(
+                    head(),
+                    &plan,
+                    None,
+                    client.usage_ledger(),
+                    build_job::BudgetLog::of(&gate),
+                    elapsed_ms,
+                    Some(msg.clone()),
+                ),
             );
             staging.discard();
             return Err(msg);
@@ -1322,7 +1352,15 @@ async fn build_run(
         .then(|| "組み立ての途中で編集モードを出たので、結果は捨てました".to_string());
     write_build_log(
         &app,
-        &build_job::run_log(head(), &plan, Some(&outcome), client.usage_ledger(), elapsed_ms, left.clone()),
+        &build_job::run_log(
+            head(),
+            &plan,
+            Some(&outcome),
+            client.usage_ledger(),
+            build_job::BudgetLog::of(&gate),
+            elapsed_ms,
+            left.clone(),
+        ),
     );
     if let Some(msg) = left {
         staging.discard();
@@ -1392,9 +1430,23 @@ async fn build_discard(job: tauri::State<'_, BuildJobState>) -> Result<(), Strin
 
 /// 組み立ての取り消し (ファイル境界と周回境界で効く。飛行中の 1 呼び出しは完走)。
 /// 止めても書き終えたファイルは変更セットに残る。計画 (1 往復) は取り消せない。
+/// 費用の確認を待っている最中なら、その待ちに「止める」を返す (取り消しを立ててから返す順が要 —
+/// [`build_job::SlotAsk`])。
 #[tauri::command]
-async fn build_cancel(cancel: tauri::State<'_, BuildCancel>) -> Result<(), String> {
+async fn build_cancel(
+    cancel: tauri::State<'_, BuildCancel>,
+    reply: tauri::State<'_, BuildBudgetReply>,
+) -> Result<(), String> {
     cancel.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    reply.0.reply(false);
+    Ok(())
+}
+
+/// 費用の確認への答え (spec 38「費用の上限」)。`proceed` = 続ける。待っている確認が無ければ何もしない
+/// (組み立てが既に終わった・取り消しで答えが済んだ)。
+#[tauri::command]
+async fn build_budget_reply(proceed: bool, reply: tauri::State<'_, BuildBudgetReply>) -> Result<(), String> {
+    reply.0.reply(proceed);
     Ok(())
 }
 
@@ -6119,6 +6171,7 @@ pub fn run() {
         .manage(EditAssistCancel(std::sync::atomic::AtomicBool::new(false)))
         .manage(BuildCancel(std::sync::atomic::AtomicBool::new(false)))
         .manage(BuildJobState(Mutex::new(None)))
+        .manage(BuildBudgetReply(build_job::BudgetReplySlot::default()))
         .setup(|app| {
             // 前回 set_llm_config が保存した app_data_dir/.env を読み込む (無ければ何もしない)。
             // **override で読む**: dev では main.rs の dotenvy が repo .env を先に読んでおり、
@@ -6235,6 +6288,7 @@ pub fn run() {
             build_apply,
             build_discard,
             build_cancel,
+            build_budget_reply,
             create_editor_file,
             create_local_package,
             delete_editor_file,
@@ -7271,6 +7325,37 @@ mod tests {
                 "{name} は受理されたターンで入れ替える (入れ替えないと前の値が積み残る)"
             );
         }
+    }
+
+    /// 【費用の上限の配線 (spec 38「費用の上限」、2026-12-01)】
+    /// - `build_cancel` は待っている費用の確認にも「止める」を返す (返さないと、確認を待ったまま組み立てが
+    ///   止まらず `BuildGuard` も降りない)。順は取り消しを立ててから返す (`SlotAsk` が待ちを開いてから
+    ///   取り消しを見るのと対 — 逆だと、知らせの直前に押された取り消しを取りこぼす)
+    /// - `build_run` は関門つきで組み立て、記録に上限を残す
+    ///
+    /// State と AppHandle はテストで組めないので、ここは形の表明 (受け口の振る舞いは build_job の PoC)。
+    #[test]
+    fn build_cancel_answers_a_waiting_budget_question_and_build_run_is_gated() {
+        let src = include_str!("lib.rs");
+        let body_of = |head: &str| {
+            let start = src.find(head).unwrap_or_else(|| panic!("{head} がある"));
+            let body = &src[start..];
+            let end = body[1..].find("\n#[tauri::command]").map(|i| i + 1).unwrap_or(body.len());
+            &body[..end]
+        };
+        let cancel = body_of("async fn build_cancel(");
+        let store = cancel.find("cancel.0.store(true").expect("取り消しを立てる");
+        let reply = cancel.find("reply.0.reply(false)").expect("待っている確認に「止める」を返す");
+        assert!(store < reply, "取り消しを立ててから返す");
+        let run = body_of("async fn build_run(");
+        assert!(run.contains("TokenBudget::new("), "build_run は費用の上限を作る");
+        assert!(run.contains("&cancel.0, &gate,"), "run_build に関門を渡す (Unmetered にしない)");
+        assert!(run.matches("BudgetLog::of(&gate)").count() == 2, "記録の 2 経路とも上限を残す");
+        // 受け口の状態と答えの command が登録されている (無いと実行時にだけ落ちる)。
+        assert!(src.contains(".manage(BuildBudgetReply("), "受け口を manage する");
+        let handler = &src[src.find("generate_handler![").expect("command の表")..];
+        let handler = &handler[..handler.find("])").expect("表の終わり")];
+        assert!(handler.contains("build_budget_reply,"), "build_budget_reply を登録する");
     }
 
     /// 【`..` 畳み】asset protocol が拒否する `..` をパスから除去する (403 の原因対策)。

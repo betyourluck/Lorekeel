@@ -9,6 +9,8 @@
 //!   変更セットを見てから別の command で行う。その間、一時フォルダと結果をここで持つ。
 //!   **適用先は組み立てた時の編集ルート**で、適用の時点の編集ルートと食い違えば書かない
 //!   (別のパッケージへ変更セットを書く経路を作らない)。
+//! - **費用の確認の答えの受け口** ([`BudgetReplySlot`]、2026-12-01) — 組み立てが費用の上限に届くと
+//!   作者に聞き (イベント)、答えは別の command で届く。その間、待っている送り手をここで持つ。
 
 use std::path::{Path, PathBuf};
 
@@ -219,6 +221,8 @@ pub enum BuildLog {
         /// client の累計 (`LlmClient` の記録点 = 全リクエスト)。ループの合計より多ければ、
         /// 失敗して結果に残らなかった回がある。
         usage: LlmLedger,
+        /// 費用の上限の幅と、届いた時点の累計と答え (2026-12-01)。
+        budget: BudgetLog,
         elapsed_ms: u64,
         #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<String>,
@@ -261,6 +265,7 @@ pub fn run_log(
     plan: &[PlanItem],
     outcome: Option<&BuildOutcome>,
     usage: LlmLedger,
+    budget: BudgetLog,
     elapsed_ms: u64,
     error: Option<String>,
 ) -> BuildLog {
@@ -295,8 +300,78 @@ pub fn run_log(
         completion_tokens: o.completion_tokens,
         cache_read: o.cache_read,
         usage,
+        budget,
         elapsed_ms,
         error,
+    }
+}
+
+/// 記録に残す費用の上限 (`build.jsonl` の `run.budget`)。
+#[derive(Debug, Default, Serialize)]
+pub struct BudgetLog {
+    /// 上限の幅 (トークン = 入力 + 出力)。
+    pub step: u64,
+    /// 届いた時点の累計と答え (聞いた順)。
+    pub asks: Vec<pb::BudgetAskLog>,
+}
+
+impl BudgetLog {
+    pub fn of<A: pb::BudgetAsk>(gate: &pb::TokenBudget<A>) -> Self {
+        Self { step: gate.step(), asks: gate.asks() }
+    }
+}
+
+// =============================================================================
+// 費用の確認の答え (spec 38「費用の上限」、2026-12-01)
+// =============================================================================
+
+/// 費用の確認の答えを待つ受け口。組み立ては一度に 1 つ (`BuildGuard`) なので、待つのも一度に 1 つ。
+#[derive(Default)]
+pub struct BudgetReplySlot(std::sync::Mutex<Option<tokio::sync::oneshot::Sender<bool>>>);
+
+impl BudgetReplySlot {
+    /// 待ち始める。前の待ちが残っていれば落とす (その受け手は「止める」を受け取る)。
+    pub fn open(&self) -> tokio::sync::oneshot::Receiver<bool> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        *self.lock() = Some(tx);
+        rx
+    }
+
+    /// 待っている確認へ答える。待ちが無ければ何もせず false。
+    pub fn reply(&self, proceed: bool) -> bool {
+        match self.lock().take() {
+            Some(tx) => tx.send(proceed).is_ok(),
+            None => false,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<tokio::sync::oneshot::Sender<bool>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// 答えを待つ。送り手が落ちた (答えないまま次の待ちに替わった) ら止める。
+pub async fn wait_reply(rx: tokio::sync::oneshot::Receiver<bool>) -> bool {
+    rx.await.unwrap_or(false)
+}
+
+/// 作者に聞く (app の [`pb::BudgetAsk`])。待ちを開き、取り消しが先に押されていなければ知らせて
+/// (`announce` = `edit-build-budget` イベント) 答えを待つ。`build_cancel` は取り消しを立ててから待ちに
+/// 「止める」を返すので、知らせの前後どちらで押されても止まる (待ちを開いてから取り消しを見る順が要)。
+pub struct SlotAsk<'a, F> {
+    pub slot: &'a BudgetReplySlot,
+    pub cancel: &'a std::sync::atomic::AtomicBool,
+    pub announce: F,
+}
+
+impl<F: Fn(pb::BudgetReached) + Sync> pb::BudgetAsk for SlotAsk<'_, F> {
+    async fn ask(&self, at: pb::BudgetReached) -> bool {
+        let rx = self.slot.open();
+        if self.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return false;
+        }
+        (self.announce)(at);
+        wait_reply(rx).await
     }
 }
 
@@ -420,7 +495,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         let outcome = rt
-            .block_on(pb::run_build(&chat, "窓を足して", &plan, &staging, &cancel, &mut |_| {}))
+            .block_on(pb::run_build(&chat, "窓を足して", &plan, &staging, &cancel, &harness::edit_assist::Unmetered, &mut |_| {}))
             .expect("計画は通る");
 
         let view = view_of(&outcome, "fake-model");
@@ -478,15 +553,25 @@ mod tests {
             text("書き足しました"),
         ]));
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        // 費用の上限 150: 2 往復目の後 (107 × 2 = 214) で聞かれ、「続ける」と答える。
+        struct Yes;
+        impl pb::BudgetAsk for Yes {
+            async fn ask(&self, _: pb::BudgetReached) -> bool {
+                true
+            }
+        }
+        let gate = pb::TokenBudget::new(150, Yes);
         let outcome = rt
-            .block_on(pb::run_build(&chat, "窓を足して", &plan, &staging, &AtomicBool::new(false), &mut |_| {}))
+            .block_on(pb::run_build(&chat, "窓を足して", &plan, &staging, &AtomicBool::new(false), &gate, &mut |_| {}))
             .expect("計画は通る");
         assert!(outcome.files[0].after.contains("窓がひとつある"), "前提: 本文は変わった");
 
         let head = LogHead { root: "pkg".into(), model_id: "fake-model".into(), request: "窓を足して".into() };
-        let entry = run_log(head, &plan, Some(&outcome), LlmLedger::default(), 1234, None);
+        let entry = run_log(head, &plan, Some(&outcome), LlmLedger::default(), BudgetLog::of(&gate), 1234, None);
         let v = serde_json::to_value(&entry).unwrap();
         assert_eq!(v["kind"], "run");
+        assert_eq!(v["budget"]["step"], 150, "費用の上限の幅が残る: {v}");
+        assert_eq!(v["budget"]["asks"][0], json!({ "spent": 214, "proceed": true }), "聞いた時点と答えが残る: {v}");
         let f = &v["files"][0];
         assert_eq!(f["path"], "scenarios/main.yaml");
         assert_eq!(f["loops"][0]["kind"], "main");
@@ -545,5 +630,64 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&app_data);
         let _ = std::fs::remove_dir_all(&pkg);
+    }
+
+    /// 【費用の確認の受け口 (spec 38「費用の上限」)】組み立ては上限に届くと作者に聞き、答えは別の
+    /// command (`build_budget_reply`) で届く。
+    /// - 待ちが無いときの答えは何もしない / 答えは 1 回だけ届く
+    /// - 答えないまま次の待ちに替わったら、前の待ちは「止める」
+    /// - 知らせ (イベント) を出してから待ち、届いた答えを返す
+    /// - **取り消しが先に押されていれば知らせずに止める** (取り消しは待ちが無いと何も返せない)
+    #[test]
+    fn the_budget_question_is_answered_through_the_reply_slot_and_cancel_means_stop() {
+        use pb::BudgetAsk;
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let slot = BudgetReplySlot::default();
+        assert!(!slot.reply(true), "待ちが無ければ何もしない");
+        let rx = slot.open();
+        assert!(slot.reply(true));
+        assert!(rt.block_on(wait_reply(rx)), "答えが届く");
+        assert!(!slot.reply(false), "答えは 1 回だけ");
+        let stale = slot.open();
+        let fresh = slot.open();
+        assert!(!rt.block_on(wait_reply(stale)), "答えないまま替わった待ちは止める");
+        assert!(slot.reply(true));
+        assert!(rt.block_on(wait_reply(fresh)));
+
+        let at = pb::BudgetReached {
+            spent: harness::edit_assist::Spend { prompt_tokens: 2_000_000, cache_read: 1_500_000, completion_tokens: 30_000 },
+            limit: 2_000_000,
+            step: 2_000_000,
+        };
+        let cancel = AtomicBool::new(false);
+        let (tx, announced) = std::sync::mpsc::channel::<pb::BudgetReached>();
+        let (tx, announced) = (Mutex::new(tx), Mutex::new(announced));
+        let ask = SlotAsk { slot: &slot, cancel: &cancel, announce: |a| tx.lock().unwrap().send(a).unwrap() };
+        for answer in [false, true] {
+            let got = std::thread::scope(|sc| {
+                sc.spawn(|| {
+                    let a = announced.lock().unwrap().recv().unwrap();
+                    assert_eq!(a, at, "知らせに届いた時点が載る");
+                    assert!(slot.reply(answer), "知らせの時点で待ちは開いている");
+                });
+                rt.block_on(ask.ask(at))
+            });
+            assert_eq!(got, answer, "届いた答えを返す");
+        }
+
+        // 取り消しが先なら知らせずに止める。知らせを受けた側がすぐ「続ける」と答える偽物にしておく —
+        // 取り消しを見なくなる回帰では、テストが答えを待って固まらずに「続ける」が返って落ちる。
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        let told = AtomicBool::new(false);
+        let eager = SlotAsk {
+            slot: &slot,
+            cancel: &cancel,
+            announce: |_| {
+                told.store(true, std::sync::atomic::Ordering::Relaxed);
+                slot.reply(true);
+            },
+        };
+        assert!(!rt.block_on(eager.ask(at)), "取り消しが先なら止める");
+        assert!(!told.load(std::sync::atomic::Ordering::Relaxed), "取り消しが先なら知らせない");
     }
 }
