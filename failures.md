@@ -3265,6 +3265,11 @@ prompt 7181 / completion 324、n=1)。同じログに `[LLM_CACHE] cachedContent
 覚えて Bypass する latch を入れた (specs/13 の追補)。**fallback が正しく働いているときほど、その失敗が
 毎回起きていることは log を読まないと分からない** — 「落ちない」と「無駄が無い」は別。
 
+**追補 (2026-12-01)**: 一般化に書いた「全 adapter の encode を実 schema で通す」を手順から検査に変えた —
+`llm_client::schema_contract` が送っている道具の schema (`emit_delta`・編集の道具 5 本・`emit_plan`) を 4 adapter の
+encode に通し、wire に載った形を経路ごとの規則 (Gemini は許す欄の一覧・型配列・`oneOf`、strict は `additionalProperties`
+と範囲制約) で検める。型に新しい形の欄が生えれば、実機の 400 の前に `cargo test --workspace` が鳴る (specs/12 の追記)。
+
 ## app frontend (2026-10-19 — OpenAI 互換 TTS の口を初めて実サーバーに当てた)
 
 ### 114. 「汎用の口」はブラウザから届く保証を含まない — CORS とタイムアウトはサーバーとライブラリの側にある

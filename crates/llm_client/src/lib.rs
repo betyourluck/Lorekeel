@@ -26,6 +26,7 @@ mod tool_roundtrip;
 mod openai_compat;
 mod parse;
 mod responses;
+pub mod schema_contract;
 mod usage;
 mod wire;
 

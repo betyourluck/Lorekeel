@@ -321,6 +321,45 @@ adapter 4 本の写経。MPL-2.0・同一作者）。v1 の「`Role::Tool` は�
 既存呼び出しは常に `Specific` なので不変）。公開 API は `LlmClient::chat(messages, tools) ->
 ChatTurn` で、ループ（実行 → `tool_result` を積んで再送）は呼び出し側の責務。
 
+## 追記 — 道具の schema のプロバイダ契約（2026-12-01、外部レビューの指摘から）
+
+レビューの指摘: 「型を変えるたびに特定のプロバイダだけ 400 で落ちる（Gemini の `Option` の型配列 = #113 など）。
+`StateDelta` の実 schema を全アダプタの encode に通し、禁止構文の混入を一括で検める契約テストを」。#113 の一般化に
+「型に新しい形の欄を足したら全 adapter の encode を実 schema で通す」と書いたまま、手順は人の注意に頼っていた
+（#52・#99・#113 の 3 回とも、実機の 400 を見てから変換表に腕を足した）。golden は変更前の形を凍結する道具で、
+新しい形には鳴らない。
+
+`llm_client::schema_contract`（公開モジュール — harness の手書きの道具も同じ検査に通すため）:
+
+- `wire_schemas(&ToolSpec)` = 道具 1 本を 4 adapter の encode に通し、**シリアライズした wire の JSON から**各経路の
+  schema を取り出す（`tools[].function.parameters` / `tools[].input_schema` / `tools[].functionDeclarations[].parameters` /
+  `tools[].parameters`）。`strict` の道具は Anthropic で降格した周（`strict: true` が載る）の wire も。
+- `violations(Wire, &schema)` / `check_tool(&ToolSpec)` = 経路ごとの規則で検める。schema の節点だけをたどる
+  （`properties` / `items` / `anyOf` `oneOf` `allOf` / `not` / `additionalProperties`。`enum` や `default` の値には入らない）。
+  - **全経路**: 自己完結（`$ref` / `$defs` / `definitions` / `$schema` が無い）・根は `type: object`・`required` は
+    `properties` にある名前だけ。
+  - **Gemini**: キーは Schema 型の欄だけ（**許す側の一覧** — 知らないキーは `Unknown name` の 400 になる #99 の形なので、
+    禁止の一覧より「初めての形」に早く鳴る）・`oneOf` は無い（#52）・`type` は単一の文字列（#113）。
+  - **Anthropic の strict**: 全 object に `additionalProperties: false`・範囲制約（`minimum` `maximum` `multipleOf`
+    `minLength` `maxLength` ほか）と複雑な配列制約（`maxItems` `uniqueItems`・`minItems` は 0 か 1）なし・`format` は
+    対応の一覧だけ・`oneOf` なし。出所は Anthropic の資料（strict tool use の JSON Schema の制限）。
+  - OpenAI 互換・Anthropic（strict でない）・Responses は全経路の規則だけ（実測で鳴った形が無い）。
+
+**掛けている schema**（送っている道具の全部 — Jev は道具を送らない）: `emit_delta`（判定様式で落とす op の組み合わせ
+3 通り）/ 編集の道具 5 本 / `emit_plan`（strict）。現状は**全部通った**（直すものは無かった）。検査が中まで届いていることも
+固定した（Gemini の wire で ops の全バリアントの枝と、台詞の段の `speaker` までたどる）。
+
+**Red は 8 箇所**: adapter の退行 3（型配列を畳まない / `oneOf` を付け替えない / `additionalProperties` を剥がさない）・
+自己完結を外す・`emit_plan` の内側の `additionalProperties: false` を消す・`emit_plan` の `required` を綴り違いにする・
+検査そのもの 2（型配列を許す / `items` をたどらない）。
+
+**ゲート**: テストは `cargo test --workspace` に入るので、タグを打ったときの CI（3 OS）が重いビルドの前に回して止める。
+普段の push に CI は無い（手元の 3 本の手順が正）。
+
+**接地の限界**: 検めるのは**形の規則**で、相手が実際に受理するかは live でしか分からない（#99 の一般化の「2 段」の前段）。
+Gemini の許す欄の一覧と strict の制限は API リファレンスと資料に依る。今の schema が実機で通っているのは
+Gemini（#113 の後）・Anthropic（strict の計画は Opus 5.5 で n=1）・Grok・Meta・Perplexity の過去の実測。
+
 ## 未決
 
 1. **Driver + ToolRegistry の導入時期** — memoria の tool 化 / AITuber 方向が具体化した時。

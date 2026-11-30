@@ -699,6 +699,18 @@ mod tests {
         assert_eq!(tool_specs()[2].parameters["required"], json!(["pattern", "replacement"]));
     }
 
+    /// 【道具の schema のプロバイダ契約 (2026-12-01)】手書きの道具 5 本が、どの adapter を通っても
+    /// その wire の規則を破らない (`llm_client::schema_contract`)。#99 は道具の `additionalProperties` が
+    /// Gemini で 5 本とも 400 になった件 — 道具を足したり欄を変えたら、ここが先に鳴る。
+    #[test]
+    fn the_edit_tools_pass_every_wire_contract() {
+        for t in tool_specs() {
+            let v = llm_client::schema_contract::check_tool(&t);
+            let report: Vec<String> = v.iter().map(|x| x.to_string()).collect();
+            assert!(v.is_empty(), "道具 `{}` が契約に反する:\n{}", t.name, report.join("\n"));
+        }
+    }
+
     // --- fake ---
     /// 台本どおりに返し、各周が「どの入口で・道具を何本」受け取ったかを記録する。
     struct Scripted(Mutex<Vec<Result<ChatTurn, LlmError>>>, Mutex<Vec<(&'static str, usize)>>);

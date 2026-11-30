@@ -1500,6 +1500,20 @@ mod tests {
         assert_eq!(out.not_run, vec!["scenarios/main.yaml".to_string()]);
     }
 
+    /// 【計画の schema のプロバイダ契約 (2026-12-01)】`emit_plan` は strict を名乗る (計画係は
+    /// `generate_structured_strict`) ので、どの adapter の wire でも通るうえに、Anthropic で降格した周の
+    /// strict の規則 (全 object に `additionalProperties: false`・範囲制約なし) も満たす。手書きの schema に
+    /// 欄を足して strict の制約を外すと、実機では降格した周だけが 400 になる — ここが先に鳴る。
+    #[test]
+    fn the_plan_schema_passes_every_wire_contract_including_strict() {
+        use llm_client::schema_contract::{check_tool, wire_schemas, Wire};
+        let t = llm_client::ToolSpec { name: PLAN_TOOL.into(), description: "計画".into(), parameters: plan_schema(), strict: true };
+        assert!(wire_schemas(&t).iter().any(|(w, _)| *w == Wire::AnthropicStrict), "strict の wire も検める");
+        let v = check_tool(&t);
+        let report: Vec<String> = v.iter().map(|x| x.to_string()).collect();
+        assert!(v.is_empty(), "emit_plan が契約に反する:\n{}", report.join("\n"));
+    }
+
     // --- 費用の上限 (2026-12-01) ---
     /// 答えを順に返し、聞かれた時点を記録する (答えが尽きたら止める)。
     #[derive(Default)]
