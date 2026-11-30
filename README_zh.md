@@ -1,4 +1,4 @@
-[English](README.md) | [日本語](README_jp.md) 
+[English](README.md) | [日本語](README_jp.md) | **中文**
 
 # <img src="images/lorekeel.png" alt="Lorekeel" width="32"> Outcasts Lorekeel（語り部）— 永不遗忘、永不矛盾的GM
 
@@ -43,7 +43,9 @@ brew install --cask betyourluck/tap/lorekeel
 
 **完整限定名不可省略** —— 仅执行 tap 并不会让 Homebrew 获得加载该仓库代码的许可。
 仅支持 Apple Silicon，没有 Intel 版本。`brew uninstall --cask lorekeel` 会保留存档、
-剧本包和 API 密钥（加上 `--zap` 则会一并删除）。
+剧本包和 API 密钥。加上 `--zap` 会删除存档和剧本包，但**不会删除 API 密钥**——自 0.7.0 起
+密钥保存在 macOS 钥匙串中。请在卸载前于应用内 **Settings → AI Model → Delete all saved API keys**
+删除（参见 [PRIVACY.md](PRIVACY.md#deleting-your-data)）。
 
 启动后，前往 **设置 → AI 模型**，为 OpenAI 兼容端点（云端 LLM，或本地的 OpenAI 兼容服务器）设置 `base_url` / `model` / `api_key`。通过添加文件夹或从分发站点获取，即可游玩剧本包。
 
@@ -80,12 +82,12 @@ LLM 提出一个 `StateDelta`（结构化输出：`narration` + `ops`）。引�
 
 ## 创作与分发
 
-剧本以自包含的**包（Package）**形式发布——这是一个包含 `package.yaml` 加上角色与剧本（+ 可选的战役、图片、音频）的文件夹。压缩它、解压它，即可运行。配套的分发网站（*Lorekeel 书庫*）允许作者分享软件包，供玩家直接在应用内安装。你甚至可以通过将格式规范和剧情大纲交给大模型来构建软件包；参见创作指南。
+剧本以自包含的**包（Package）**形式发布——这是一个包含 `package.yaml` 加上角色与剧本（+ 可选的战役、图片、音频）的文件夹。压缩它、解压它，即可运行。配套的分发网站（*Lorekeel 书庫*）允许作者分享软件包，供玩家直接在应用内安装。你甚至可以通过将格式规范和剧情大纲交给大模型来构建软件包；参见[创作指南](https://lorekeel.outcasts.jp/guide)。
 
 ## 构建与测试
 
 ```bash
-cargo test --workspace                     # 250+ 个确定性 PoC 测试（Red→Green）
+cargo test --workspace                     # 500+ 个确定性 PoC 测试（Red→Green）
 cargo clippy --workspace --all-targets
 ```
 

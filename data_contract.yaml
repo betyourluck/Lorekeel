@@ -1,5 +1,5 @@
 # =============================================================================
-# Kataribe data_contract  v0.1  (Phase 0: 名詞の凍結)
+# Lorekeel (旧名 Kataribe) data_contract  v0.1  (Phase 0: 名詞の凍結)
 #
 # 設計の全体重を支える「名詞」。コードの前にこれを凍結する (Gemini Forge 第2掟)。
 # 三権分立: LLMは提案し、エンジンが裁き、Memoriaが覚え、シナリオが縛る。
@@ -77,7 +77,7 @@ adjudication:
 # --- 却下理由の構造化と多言語 (reason.rs) -----------------------------------
 # エンジンは「なぜ却下したか」をデータで返し、文面は提示層が言語ごとに生成する。
 # 検証ルール (所持/移動/gate の力学) はエンジンの普遍法則として残し、文字列だけ分離。
-RejectReason:                     # 内部タグ "code" 付き列挙 (item_not_here / divide_by_zero 等 12 種)
+RejectReason:                     # 内部タグ "code" 付き列挙 (item_not_here / divide_by_zero 等。種類は gm_core/src/reason.rs の enum が正 = 2026-12-01 時点で 34 種)
   localize: "localize(lang) -> String。Lang=Ja|En。新言語は ja()/en() と同型の一手で追加"
   rationale: "テスト頑健化 (文字列一致→variant 一致) + i18n + 将来のトーン差し替えの土台"
 
@@ -796,7 +796,7 @@ CredentialStore:
   startup: "app_data/.env を override で読む → 改名の移行 → migrate_env_secrets (値のある鍵行をストアへ書き**読み戻して一致したものだけ** .env から消す・失敗は残して次回再試行) → load_secrets_into_env (ストアにある鍵だけ set_var・無い鍵は触らない = dev の repo .env は従来どおり)"
   profiles: "command get_profile_secrets(ids) -> {id: key} / set_profile_secrets([{id,key}]) (空は delete・書いた後に読み戻して検める) / delete_profile_secrets(ids)。frontend: saveAiProfiles は apiKey を空にして書く、鍵は persistProfiles が先にストアへ (失敗したら鍵ごと localStorage へ退避・警告) / 設定ダイアログを開いたとき hydrate / **旧形式の移行は起動時** (設定を開かないユーザーの settings.json に平文が残り続けないように)"
   status: "secret_store_status() -> { fallback_keys: [env 名] } = .env に値のある鍵行 (退避中) を file から数える (状態を別に持たない)。設定 AI モデルタブに表示"
-  delete_all: "delete_all_secrets(profile_ids) = 6 つの env 鍵 + 登録モデルの鍵をストアから消し、プロセス env を空に、.env に空行。確認ダイアログつき"
+  delete_all: "delete_all_secrets(profile_ids) = SECRET_ENV_KEYS の全部 (2026-12-01 時点で 8 つ) + 登録モデルの鍵をストアから消し、プロセス env を空に、.env に空行。確認ダイアログつき"
   limits: "実行中のメモリには載る / WebView LevelDB のログに旧値がコンパクションまで残りうる / 旧フォルダ jp.kataribe.app の平文 .env は自動では消さない (改名の退路) / アンインストールでストアのエントリは消えない / CLI play (開発者向け) は repo .env のまま"
 
 ConsistencyChecker:                 # spec 32 (2026-09-21 起草・Phase A 実装中): narration を事後に検査する第三の層。**opt-in**

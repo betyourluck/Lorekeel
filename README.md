@@ -1,4 +1,4 @@
-**English** | [日本語](README_jp.md)
+**English** | [日本語](README_jp.md) | [中文](README_zh.md)
 
 # <img src="images/lorekeel.png" alt="Lorekeel" width="32"> Outcasts Lorekeel — a GM that never forgets or contradicts
 
@@ -44,8 +44,10 @@ brew install --cask betyourluck/tap/lorekeel
 
 The fully qualified name is not optional — tapping a repository does not grant Homebrew
 permission to load code from it. Apple Silicon only; there is no Intel build.
-`brew uninstall --cask lorekeel` leaves your saves, packages and API keys in place
-(`--zap` deletes those too).
+`brew uninstall --cask lorekeel` leaves your saves, packages and API keys in place.
+`--zap` also deletes the saves and packages, but **not the API keys**: since 0.7.0 they
+live in the macOS Keychain. Delete them before uninstalling with **Settings → AI Model →
+Delete all saved API keys** (see [PRIVACY.md](PRIVACY.md#deleting-your-data)).
 
 After launching, go to **Settings → AI Model** and set the `base_url` / `model` / `api_key` for an OpenAI-compatible endpoint (a cloud LLM, or a local OpenAI-compatible server). Play scenario packages by adding a folder or fetching them from the distribution site.
 
@@ -82,12 +84,12 @@ The signature demonstration: tell the GM you use a "prophecy skill you never had
 
 ## Authoring & distribution
 
-Scenarios ship as self-contained **packages** — a folder with `package.yaml` + characters + scenarios (+ optional campaign, images, audio). Zip it, unzip it, it runs. A companion distribution site (the *書庫*) lets authors share packages and players install them from inside the app. You can even build a package by handing an LLM the format spec and a synopsis; see the authoring guide.
+Scenarios ship as self-contained **packages** — a folder with `package.yaml` + characters + scenarios (+ optional campaign, images, audio). Zip it, unzip it, it runs. A companion distribution site (the *書庫*) lets authors share packages and players install them from inside the app. You can even build a package by handing an LLM the format spec and a synopsis; see the [authoring guide](https://lorekeel.outcasts.jp/guide).
 
 ## Build & test
 
 ```bash
-cargo test --workspace                     # 250+ deterministic PoC tests (Red→Green)
+cargo test --workspace                     # 500+ deterministic PoC tests (Red→Green)
 cargo clippy --workspace --all-targets
 ```
 

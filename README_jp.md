@@ -1,4 +1,4 @@
-[English](README.md) | **日本語**
+[English](README.md) | **日本語** | [中文](README_zh.md)
 
 # <img src="images/lorekeel.png" alt="Lorekeel" width="32"> Outcasts Lorekeel — 忘れない・矛盾しない GM
 
@@ -44,8 +44,10 @@ brew install --cask betyourluck/tap/lorekeel
 
 **完全修飾名は省略できない** — tap しただけでは、Homebrew はそのリポジトリのコードを
 読み込む許可を得ないため。Apple Silicon 専用で、Intel 版は無い。
-`brew uninstall --cask lorekeel` はセーブデータ・パッケージ・API キーを残す
-（`--zap` を付けるとそれらも消える）。
+`brew uninstall --cask lorekeel` はセーブデータ・パッケージ・API キーを残す。
+`--zap` を付けるとセーブデータとパッケージは消えるが、**API キーは消えない**（0.7.0 以降は
+macOS のキーチェーンに保存されているため）。キーはアンインストールの前に
+**設定 → AIモデル →「保存した API キーをすべて削除」** で消す（[PRIVACY_jp.md](PRIVACY_jp.md#データの削除) 参照）。
 
 起動後、**設定 → AIモデル** で OpenAI 互換エンドポイントの `base_url` / `model` / `api_key` を設定する（クラウド LLM またはローカルの OpenAI 互換サーバ）。シナリオパッケージはフォルダ追加または配布サイトから取得して遊ぶ。
 
@@ -76,18 +78,18 @@ LLM は `StateDelta`（structured output: `narration` + `ops`）を提案する�
 
 ## 実 LLM で実証、ジャンル横断
 
-同一の無改修エンジンが、ファンタジーのダンジョン、恋愛シミュ（ヒロインの好感度上げ）、推理、正体隠匿（秘匿人狼の村）を駆動する。エンジンは genre 中立で、ジャンル色は LLM が供給する。**Claude・Gemini・Grok** で端から端まで検証済み。tool 呼び出し非対応モデル向けには **no-tools JSON モード**でローカルの OpenAI 互換サーバでも動く。プロンプトキャッシュ（Anthropic `cache_control` / Gemini `cachedContent` / xAI sticky routing）で、繰り返す入力を安く保つ。
+同一の無改修エンジンが、ファンタジーのダンジョン、恋愛シミュ（ヒロインの好感度上げ）、推理、正体隠匿（秘匿人狼の村）を駆動する。エンジンは genre 中立で、ジャンル色は LLM が供給する。**Claude・Gemini・Grok・OpenAI・Meta・Perplexity（`/v1/responses` の Agent API）** で端から端まで検証済み。tool 呼び出し非対応モデル向けには **no-tools JSON モード**でローカルの OpenAI 互換サーバでも動く。プロンプトキャッシュ（Anthropic `cache_control` / Gemini `cachedContent` / xAI sticky routing）で、繰り返す入力を安く保つ。
 
 象徴的な実演: GM に「持っていなかった予知能力を使う」と言っても、GM は嘘を接地して消す — *「予知なんて最初から無かった」* — 状態変化ゼロで。**正本が LLM の流暢さに勝つ。**
 
 ## 制作 & 配布
 
-シナリオは自己完結した**パッケージ**として配布する — `package.yaml` + characters + scenarios（+ 任意で campaign / 画像 / 音声）を収めたフォルダ。zip して、解凍して、そのまま動く。配布サイト（*書庫*）で作者はパッケージを共有し、プレイヤーはアプリ内から取得できる。LLM に形式仕様とあらすじを渡してパッケージを作ることもできる（制作ガイド参照）。
+シナリオは自己完結した**パッケージ**として配布する — `package.yaml` + characters + scenarios（+ 任意で campaign / 画像 / 音声）を収めたフォルダ。zip して、解凍して、そのまま動く。配布サイト（*書庫*）で作者はパッケージを共有し、プレイヤーはアプリ内から取得できる。LLM に形式仕様とあらすじを渡してパッケージを作ることもできる（[制作ガイド](https://lorekeel.outcasts.jp/guide)参照）。
 
 ## ビルド & テスト
 
 ```bash
-cargo test --workspace                     # 250+ の決定論 PoC テスト（Red→Green）
+cargo test --workspace                     # 500+ の決定論 PoC テスト（Red→Green）
 cargo clippy --workspace --all-targets
 ```
 
