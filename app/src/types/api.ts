@@ -79,7 +79,7 @@ export interface CheckView {
   success: boolean;
   /** authored challenge の結末ナレーション (毎回・同ターン)。無ければ空。 */
   narration: string;
-  /** authored challenge の結末効果音の絶対パス (convertFileSrc で URL 化 → one-shot 再生)。無ければ null。 */
+  /** authored challenge の結末効果音のアセット ID (store が resolve_asset_path で URL 化 → one-shot 再生)。無ければ null。 */
   sound: string | null;
   /** d100 ロールアンダー判定の成功度 (spec 16)。critical/extreme/hard/regular/failure/fumble。加算式は null。 */
   degree: string | null;
@@ -182,17 +182,17 @@ export interface StatRollView {
 export interface BeatView {
   narration: string;
   recalled: string[];
-  /** 発火時のイベント CG の絶対パス (convertFileSrc で URL 化する)。無ければ null。 */
+  /** 発火時のイベント CG のアセット ID (store が resolve_asset_path で URL 化)。無ければ null。 */
   image: string | null;
   /** イベント CG の表示モード ("background" | "overlay")。未指定なら null (=background 扱い)。 */
   image_mode: string | null;
   /** イベント CG の保持 ("show" = 消すまで残す / "hide" = 消す)。null なら従来どおりそのターンだけ。 */
   image_hold: string | null;
-  /** 発火時の SE の絶対パス (convertFileSrc で URL 化 → one-shot 再生)。無ければ null。 */
+  /** 発火時の SE のアセット ID (store が resolve_asset_path で URL 化 → one-shot 再生)。無ければ null。 */
   sound: string | null;
 }
 
-/** 顔アイコン行の 1 キャラ。icon は backend 解決済みの絶対パス (store で asset URL 化)。 */
+/** 顔アイコン行の 1 キャラ。icon はアセット ID (store が resolve_asset_path で asset URL 化)。 */
 export interface CharacterView {
   id: string;
   name: string;
@@ -209,9 +209,9 @@ export interface GameView {
   /** 登場人物の一覧 (spec 35 Phase D のキャラ別の声の割り当ての素)。 */
   cast: CharacterView[];
   state: StateView;
-  /** 現在地の背景画像の絶対パス (convertFileSrc で URL 化する)。無ければ null。 */
+  /** 背景画像のアセット ID (持続中のイベント CG があればそれ、無ければ現在地の背景。store が resolve_asset_path で URL 化)。無ければ null。 */
   background: string | null;
-  /** 現在地のループ BGM の絶対パス (convertFileSrc で URL 化 → <audio loop>)。無ければ null。 */
+  /** 現在地のループ BGM のアセット ID (store が resolve_asset_path で URL 化 → <audio loop>)。無ければ null。 */
   bgm: string | null;
   /** 現在地に居る NPC (顔アイコン行)。 */
   present_characters: CharacterView[];
@@ -276,7 +276,7 @@ export interface MapNode {
   title: string;
   /** 場所の説明 (クリックで詳細に出す)。未踏は空 = 中身は伏せる。 */
   description: string;
-  /** 場所の画像の絶対パス (frontend が convertFileSrc で URL 化)。無ければ null。 */
+  /** 場所の画像のアセット ID (Location.image。store が resolve_asset_path で URL 化)。無ければ null。 */
   image: string | null;
   current: boolean;
   visited: boolean;
@@ -400,9 +400,9 @@ export interface TurnView {
   goal_title: string | null;
   /** 到達 goal の結末ナレーション (authored)。空/未到達なら null。 */
   goal_narration: string | null;
-  /** 現在地の背景画像の絶対パス (convertFileSrc で URL 化する)。無ければ null。 */
+  /** 背景画像のアセット ID (持続中のイベント CG があればそれ、無ければ現在地の背景。store が resolve_asset_path で URL 化)。無ければ null。 */
   background: string | null;
-  /** 現在地のループ BGM の絶対パス (convertFileSrc で URL 化 → <audio loop>)。無ければ null。 */
+  /** 現在地のループ BGM のアセット ID (store が resolve_asset_path で URL 化 → <audio loop>)。無ければ null。 */
   bgm: string | null;
   /** 現在地に居る NPC (顔アイコン行)。 */
   present_characters: CharacterView[];

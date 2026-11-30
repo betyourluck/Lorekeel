@@ -162,8 +162,8 @@ struct CheckView {
     success: bool,
     /// authored challenge の結末ナレーション (毎回・同ターン)。無ければ空。
     narration: String,
-    /// authored challenge の結末効果音の絶対パス (frontend が convertFileSrc で URL 化 → one-shot 再生)。
-    /// 無ければ None (未指定 or 解決失敗)。
+    /// authored challenge の結末効果音の**アセット ID** (scenario の欄の値そのまま。解決は各クライアントが
+    /// `resolve_asset_path` で行う = spec 23 Phase A → one-shot 再生)。無ければ None。
     sound: Option<String>,
     /// d100 ロールアンダー判定の成功度 (spec 16)。critical/extreme/hard/regular/failure/fumble
     /// の機械 id (表示は frontend の言語表)。加算式判定は None。
@@ -276,13 +276,13 @@ struct StatRollView {
 struct BeatView {
     narration: String,
     recalled: Vec<String>,
-    /// 発火時のイベント CG の絶対パス (frontend が convertFileSrc で URL 化)。無ければ None。
+    /// 発火時のイベント CG の**アセット ID** (解決は各クライアントが `resolve_asset_path`)。無ければ None。
     image: Option<String>,
     /// イベント CG の表示モード ("background" | "overlay")。未指定なら None (=background 扱い)。
     image_mode: Option<String>,
     /// イベント CG の保持 ("show" = 消すまで / "hide" = 消す)。省略はそのターンだけ (従来)。
     image_hold: Option<String>,
-    /// 発火時の SE の絶対パス (frontend が convertFileSrc → one-shot 再生)。無ければ None。
+    /// 発火時の SE の**アセット ID** (解決は各クライアントが `resolve_asset_path` → one-shot 再生)。無ければ None。
     sound: Option<String>,
 }
 
@@ -315,9 +315,10 @@ struct GameView {
     location: String,
     description: String,
     state: StateView,
-    /// 現在地の背景画像の絶対パス (frontend が convertFileSrc で URL 化)。無ければ None。
+    /// 背景画像の**アセット ID** (持続中のイベント CG があればそれ、無ければ現在地の背景。
+    /// 解決は各クライアントが `resolve_asset_path`)。無ければ None。
     background: Option<String>,
-    /// 現在地のループ BGM の絶対パス (frontend が convertFileSrc → <audio loop>)。無ければ None。
+    /// 現在地のループ BGM の**アセット ID** (解決は各クライアントが `resolve_asset_path` → <audio loop>)。無ければ None。
     bgm: Option<String>,
     /// 現在地に居る NPC (顔アイコン行)。
     present_characters: Vec<CharacterView>,
@@ -427,9 +428,10 @@ struct TurnView {
     goal_title: Option<String>,
     /// 到達 goal の結末ナレーション (authored)。空/未到達なら None。
     goal_narration: Option<String>,
-    /// 現在地の背景画像の絶対パス (frontend が convertFileSrc で URL 化)。無ければ None。
+    /// 背景画像の**アセット ID** (持続中のイベント CG があればそれ、無ければ現在地の背景。
+    /// 解決は各クライアントが `resolve_asset_path`)。無ければ None。
     background: Option<String>,
-    /// 現在地のループ BGM の絶対パス (frontend が convertFileSrc → <audio loop>)。無ければ None。
+    /// 現在地のループ BGM の**アセット ID** (解決は各クライアントが `resolve_asset_path` → <audio loop>)。無ければ None。
     bgm: Option<String>,
     /// 現在地に居る NPC (顔アイコン行)。
     present_characters: Vec<CharacterView>,
@@ -686,7 +688,7 @@ struct MapNode {
     title: String,
     /// 場所の説明 (クリックで詳細に出す)。frontier は空 = 中身は伏せる (未踏)。
     description: String,
-    /// 場所のイベント CG/背景画像の絶対パス (frontend が convertFileSrc で URL 化)。
+    /// 場所の画像の**アセット ID** (Location.image。解決は各クライアントが `resolve_asset_path`)。
     /// visited かつ Location.image があるときのみ。frontier は None。
     image: Option<String>,
     /// 現在地か。
