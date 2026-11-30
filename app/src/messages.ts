@@ -489,6 +489,7 @@ export const messages = {
         roles: {
           gm: "GM",
           summary: "あらすじ要約",
+          epilogue: "エピローグ",
           editor: "AI 編集",
           image_prompt: "挿絵のプロンプト書き",
           illustration: "挿絵（画像生成）",
@@ -1555,6 +1556,7 @@ export const messages = {
         roles: {
           gm: "GM",
           summary: "Synopsis",
+          epilogue: "Epilogue",
           editor: "AI edit",
           image_prompt: "Illustration prompt writer",
           illustration: "Illustration (image generation)",

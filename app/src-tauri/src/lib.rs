@@ -5037,6 +5037,28 @@ async fn run_synopsis_job(app: &tauri::AppHandle, sess: &mut GameSession, job: &
     }
 }
 
+/// エピローグを書く (spec 11)。GM と同じ設定 (モデル・鍵・思考の深さ・出力上限) の**別の client**
+/// で書く — 挿絵のプロンプト書きと同じ形 (2026-12-01)。
+///
+/// 旧形は GM の client をそのまま使っていたので、(1) 利用量ログ (`usage.jsonl`) ではターン本体と
+/// 同じ `gm` に記録され、結末を何度も見直した夜の「毎ターン後の 6〜8k」が何なのかをログから
+/// 見分けられなかった (あらすじだと疑って半日かけた)、(2) GM の client の `CacheStat` に
+/// エピローグの 1 回が混ざり、キャッシュの警告の連続 miss に数えられ、コンテキストの使用率が
+/// エピローグの入力で上書きされていた。役割は `epilogue`。
+async fn write_epilogue(
+    gm: &LlmClient,
+    sink: Option<UsageSink>,
+    req: &harness::EpilogueRequest,
+) -> Result<String, String> {
+    let mut writer = LlmClient::new(gm.config().clone())
+        .map_err(|e| e.to_string())?
+        .with_role("epilogue");
+    if let Some(sink) = sink {
+        writer = writer.with_usage_sink(sink);
+    }
+    harness::generate_epilogue(&writer, req).await.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn play_turn(
     app: tauri::AppHandle,
@@ -5601,17 +5623,17 @@ async fn do_play_turn(
                     sess.last_narration(),
                 );
                 let _ = app.emit("epilogue-writing", ());
-                match harness::generate_epilogue(&sess.client, &req).await {
+                let sink = Some(app.state::<UsageState>().sink());
+                match write_epilogue(&sess.client, sink, &req).await {
                     Ok(text) => {
                         view.epilogue = Some(normalize(&text));
                         sess.epilogue = Some(text);
                         autosave(app, sess);
                     }
-                    Err(e) => {
+                    Err(msg) => {
                         // failures #98: eprintln だけだとリリースビルド (コンソール無し) では
                         // 結末文だけ出て黙って幕が下り、ユーザーは「生成されない」としか
                         // 見えない。`synopsis-failed` と同じ経路でトーストへ (理由込み)。
-                        let msg = e.to_string();
                         eprintln!("[警告] エピローグ生成に失敗 (結末文で幕): {msg}");
                         let _ = app.emit("epilogue-failed", msg);
                     }
@@ -6946,6 +6968,78 @@ mod tests {
         // 非数値サフィックスは数字先頭だけ採る (0-rc1 → 0)。プレリリース序列は扱わない割り切り。
         assert!(is_newer("v0.4.1", "v0.4.0-rc1"), "0-rc1 は patch 0 扱い → 0.4.1 が新しい");
         assert!(!is_newer("v0.4.0-rc2", "v0.4.0"), "0-rc2 も patch 0 扱い → 同値で通知しない");
+    }
+
+    /// エピローグは利用量ログに `epilogue` で載り、GM の client の計器 (キャッシュの警告・
+    /// コンテキストの使用率) に混ざらない (2026-12-01)。旧形は GM の client で書いていたので
+    /// `gm` に記録され、結末を見直した夜の「毎ターン後の 7k」をログから見分けられなかった。
+    /// 本物の HTTP を 1 往復通す (偽の応答を返すローカルサーバ)。
+    #[tokio::test]
+    async fn epilogue_is_logged_under_its_own_role_and_leaves_gm_counters_alone() {
+        use super::{LlmClient, LlmConfig, UsageEvent, UsageSink};
+        use std::io::{Read, Write};
+        use std::sync::Arc;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/v1", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 8192];
+            let head_end = loop {
+                let n = s.read(&mut chunk).unwrap();
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break i + 4;
+                }
+            };
+            let head = String::from_utf8_lossy(&buf[..head_end]).to_ascii_lowercase();
+            let len: usize = head
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .map(|v| v.trim().parse().unwrap())
+                .unwrap_or(0);
+            while buf.len() < head_end + len {
+                let n = s.read(&mut chunk).unwrap();
+                buf.extend_from_slice(&chunk[..n]);
+            }
+            let body = r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"そして二人は島を出た。"},"finish_reason":"stop"}],"usage":{"prompt_tokens":7000,"completion_tokens":900}}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            s.write_all(resp.as_bytes()).unwrap();
+        });
+
+        let seen: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let sink: UsageSink = {
+            let seen = seen.clone();
+            Arc::new(move |e: &UsageEvent| {
+                if let UsageEvent::Llm { role, .. } = e {
+                    seen.lock().unwrap().push(role.clone());
+                }
+            })
+        };
+        let gm = LlmClient::new(LlmConfig::new(base, "sk-test", "test-model"))
+            .unwrap()
+            .with_role("gm")
+            .with_usage_sink(sink.clone());
+        let req = harness::EpilogueRequest {
+            goal_label: "救助と生還".into(),
+            goal_narration: "救助の船が来た。".into(),
+            instruction: "後日譚".into(),
+            world: String::new(),
+            protagonist: String::new(),
+            synopsis: vec![],
+            chronicle: vec![],
+            last_narration: String::new(),
+        };
+
+        let text = super::write_epilogue(&gm, Some(sink), &req).await.expect("エピローグが返る");
+        assert_eq!(text, "そして二人は島を出た。");
+        assert_eq!(*seen.lock().unwrap(), vec!["epilogue".to_string()], "利用量ログの役割");
+        let stat = gm.cache_stat();
+        assert_eq!(stat.total_requests, 0, "GM の client の計器に数えない");
+        assert_eq!(stat.last_prompt, 0, "コンテキストの使用率をエピローグの入力で上書きしない");
     }
 
     /// 【統合・opt-in】実書庫の一覧 API が RemoteList へ deserialize できる (DTO の契約確認)。

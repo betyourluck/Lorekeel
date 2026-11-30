@@ -2,7 +2,7 @@
 //! (見積もりは提示層がユーザーの書いた単価で行う。既定価格を焼くと「間違った金額は無いより悪い」)。
 //!
 //! - [`LlmLedger`] = client インスタンス単位の累計 (プロセス内揮発。セーブには入れない)。
-//!   client は役割ごとに別インスタンス (gm / summary / editor / image_prompt) なので、役割別の
+//!   client は役割ごとに別インスタンス (gm / summary / epilogue / editor / image_prompt) なので、役割別の
 //!   集計はここを読むだけで割れる。セッション合計は全 client を [`LlmLedger::absorb`] で足す。
 //! - [`ImageLedger`] = 画像生成の累計。`LlmClient` を通らないので置き場は app のセッション状態
 //!   (spec 30 Phase B の `UsageState`)。
@@ -95,7 +95,7 @@ impl ImageLedger {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UsageEvent {
     Llm {
-        /// `gm` / `summary` / `editor` / `image_prompt` (app が [`crate::LlmClient::with_role`] で付ける)。
+        /// `gm` / `summary` / `epilogue` / `editor` / `image_prompt` (app が [`crate::LlmClient::with_role`] で付ける)。
         role: String,
         model_id: String,
         /// 費用 (申告) は `usage.cost_usd` に載る — ここに二重に持たない (rev2)。

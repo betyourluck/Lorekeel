@@ -519,7 +519,7 @@ async function loadUsage() {
     usage.value = null;
   }
 }
-const USAGE_ROLES = ["gm", "summary", "editor", "image_prompt", "illustration"];
+const USAGE_ROLES = ["gm", "summary", "epilogue", "editor", "image_prompt", "illustration"];
 function roleLabel(role: string): string {
   return USAGE_ROLES.includes(role) ? t(`settings.usage.roles.${role}`) : role;
 }

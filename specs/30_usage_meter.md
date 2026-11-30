@@ -96,9 +96,16 @@
   `input_tokens`（非キャッシュ分のみ）+ `cache_read` + `cache_creation` を足して canonical へ渡す
   （failures #58 で実装済・PoC あり）。ledger と見積もりは**足し直さない**。
 
-**役割の閉集合**: `gm` / `summary` / `editor` / `image_prompt`（LLM、client 単位）+ `illustration`
-（画像。`Image` イベントと `ImageLedger` だけに現れる）。エピローグは GM の client を使うので `gm`
-に数える（声の主が同じ）。
+**役割の閉集合**: `gm` / `summary` / `epilogue` / `editor` / `image_prompt`（LLM、client 単位）+ `illustration`
+（画像。`Image` イベントと `ImageLedger` だけに現れる）。
+
+**エピローグは `epilogue`（2026-12-01 改訂）**: 起草時は「GM の client を使うので `gm` に数える（声の主が同じ）」と
+決めていたが、実データで困った — 結末を何度も見直した夜の `usage.jsonl` に「GM のターンの 12〜14 秒後に 6〜8k の
+`gm`」が毎ターン並び、ターン本体と区別できずに あらすじの暴走を疑って切り分けに時間がかかった（大きさ ＝ あらすじは
+中央値 2k・要約は別モデルの `summary` で記録、という 2 点でようやく除外できた）。加えて GM の client の `CacheStat`
+（キャッシュの警告・コンテキストの使用率）にエピローグの 1 回が混ざっていた。エピローグは GM と同じ設定の**別の client**
+（挿絵のプロンプト書きと同じ形）で書き、役割を `epilogue` にした。設定（モデル・鍵・思考の深さ・出力上限）は GM の
+ものを写すので、書かれる文章は変わらない。
 
 ### B. 画像生成（✅Phase B、2026-09-13）
 

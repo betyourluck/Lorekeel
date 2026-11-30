@@ -178,7 +178,7 @@ pub struct LlmClient {
     /// セッションで高々 2 回 (Forced→Auto→Off)。名前指定が通るサーバでは 400 が来ないので
     /// **一度も発火しない**。`gemini_cache` と同じ interior mutability の流儀。
     tool_mode: Mutex<ToolMode>,
-    /// spec 30: この client の役割 (`gm` / `summary` / `editor` / `image_prompt`)。集計と
+    /// spec 30: この client の役割 (`gm` / `summary` / `epilogue` / `editor` / `image_prompt`)。集計と
     /// `[LLM_USAGE]` 行・[`UsageEvent::Llm`] に載る。未設定は空 (CLI の一部・テスト)。
     role: String,
     /// spec 30: 累計 (プロセス内揮発)。記録点は [`Self::complete`] の単一点。
@@ -233,7 +233,7 @@ impl LlmClient {
         &self.conv_id
     }
 
-    /// spec 30: 役割を付ける (builder)。app は `gm` / `summary` / `editor` / `image_prompt`。
+    /// spec 30: 役割を付ける (builder)。app は `gm` / `summary` / `epilogue` / `editor` / `image_prompt`。
     pub fn with_role(mut self, role: impl Into<String>) -> Self {
         self.role = role.into();
         self
