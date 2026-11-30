@@ -94,7 +94,9 @@ pending_lore: [ ... ]           # 発火済み recall の持ち越し (MemoryFra
     上書きされない = 凍結点のまま何度でも戻れる）。ロード時に autosave は書かない
     （「眺めるだけロード」で最新進捗を破壊しない — autosave が動くのは次の受理ターンから）。
   - **孤児掃除**: `delete_autosave` がスロットも一括処分（`list_packages` が `has_slots` を
-    返し、パッケージ削除時の確認にスロットの有無も含める）。
+    返し、パッケージ削除時の確認にスロットの有無も含める）。確認は三択 = セーブも削除 /
+    一覧から外すだけ (セーブは残る) / キャンセル (何もしない)（2026-12-01。それまでは二択で、
+    キャンセルが「外すだけ」を担っており中止できなかった）。
   - PoC: `save_file_names_are_stable_and_slots_distinct_from_autosave` /
     `narration_snippet_truncates_at_char_boundary_and_flattens_newlines`。
 

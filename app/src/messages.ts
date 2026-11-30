@@ -862,9 +862,11 @@ export const messages = {
       packageCreated: "パッケージを作りました: {path}",
       packageCreateFailed: "パッケージを作れませんでした: {error}",
       deleteSaveConfirm:
-        "「{title}」のセーブデータ (turn {turn}・セーブスロット含む) も削除しますか？\nキャンセル: セーブは残ります (パスを再追加すれば続きから遊べます)",
+        "「{title}」を一覧から外します。セーブデータ (turn {turn}・セーブスロット含む) も削除しますか？\n「一覧から外すだけ」ならセーブは残ります (パスを再追加すれば続きから遊べます)。",
       deleteSlotsConfirm:
-        "「{title}」のセーブスロットも削除しますか？\nキャンセル: セーブは残ります (パスを再追加すればロードできます)",
+        "「{title}」を一覧から外します。セーブスロットも削除しますか？\n「一覧から外すだけ」ならセーブは残ります (パスを再追加すればロードできます)。",
+      removeWithSavesOk: "セーブも削除",
+      removeOnlyOk: "一覧から外すだけ",
       deleteSaveFailed: "セーブの削除に失敗: {error}",
       slotSaved: "スロット {slot} にセーブしました",
       slotSaveFailed: "セーブに失敗: {error}",
@@ -1922,9 +1924,11 @@ export const messages = {
       packageCreated: "Created the package: {path}",
       packageCreateFailed: "Could not create the package: {error}",
       deleteSaveConfirm:
-        "Also delete the save data for “{title}” (turn {turn}, including save slots)?\nCancel: the saves are kept (re-add the path to continue later).",
+        "Remove “{title}” from the list. Also delete its save data (turn {turn}, including save slots)?\n“Remove only” keeps the saves (re-add the path to continue later).",
       deleteSlotsConfirm:
-        "Also delete the save slots for “{title}”?\nCancel: the saves are kept (re-add the path to load them later).",
+        "Remove “{title}” from the list. Also delete its save slots?\n“Remove only” keeps the saves (re-add the path to load them later).",
+      removeWithSavesOk: "Delete saves too",
+      removeOnlyOk: "Remove only",
       deleteSaveFailed: "Failed to delete the save: {error}",
       slotSaved: "Saved to slot {slot}",
       slotSaveFailed: "Save failed: {error}",

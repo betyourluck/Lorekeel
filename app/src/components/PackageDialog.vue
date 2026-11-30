@@ -201,6 +201,7 @@ function totalPages(): number {
               class="shrink-0 text-parchment/40 hover:text-warn text-sm"
               :title="t('packages.removeTitle')"
               :aria-label="t('packages.remove')"
+              data-testid="package-remove"
               @click="game.removePackage(p.path)"
             >
               {{ t("packages.remove") }}

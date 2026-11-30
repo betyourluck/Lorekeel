@@ -744,12 +744,37 @@ interface GameState {
   // マップ (spec 15) — 訪問済み+1歩先の有向グラフ。移動/遷移で backend が差し替える。
   map: MapView;
   // 自前の確認ダイアログ (WebView2 の window.confirm は tauri://localhost の URL を出すため自作)。
-  // null なら非表示。askConfirm() がこれをセットし、ConfirmDialog が OK/キャンセルで解決する。
-  confirmDialog: { message: string; confirmLabel: string; noCancel?: boolean } | null;
+  // null なら非表示。askConfirm() / askChoice() がこれをセットし、ConfirmDialog が解決する。
+  confirmDialog: ConfirmDialogState | null;
 }
 
+/** 確認ダイアログの状態。`altLabel` があれば OK とキャンセルの間に 3 つ目のボタンを出す。 */
+export interface ConfirmDialogState {
+  message: string;
+  confirmLabel: string;
+  altLabel?: string;
+  noCancel?: boolean;
+}
+
+/** 三択の確認の答え。キャンセル (幕・Esc・キャンセルボタン) は常に "cancel" = 何もしない。 */
+export type ConfirmChoice = "ok" | "alt" | "cancel";
+
 // 確認ダイアログの解決子 (Pinia state に関数を持たせず、モジュールローカルで保持)。
-let confirmResolver: ((ok: boolean) => void) | null = null;
+let confirmResolver: ((choice: ConfirmChoice) => void) | null = null;
+
+/** ダイアログを開いて解決子を置く。開いていた前のダイアログはキャンセル扱いで閉じる。 */
+function openConfirm(
+  store: { confirmDialog: ConfirmDialogState | null },
+  dialog: ConfirmDialogState,
+  resolver: (choice: ConfirmChoice) => void,
+) {
+  if (confirmResolver) {
+    confirmResolver("cancel");
+    confirmResolver = null;
+  }
+  store.confirmDialog = dialog;
+  confirmResolver = resolver;
+}
 
 /** 開帳まで保留する右ペインの盤面 (spec 18 Phase A の漏洩防止の続き)。欄が無い = その回は変えない。 */
 interface PendingBoard {
@@ -1311,19 +1336,26 @@ ${body}`, t("rename.ok"), true);
     },
 
     askConfirm(message: string, confirmLabel?: string, noCancel = false): Promise<boolean> {
-      if (confirmResolver) {
-        confirmResolver(false);
-        confirmResolver = null;
-      }
-      this.confirmDialog = { message, confirmLabel: confirmLabel ?? t("confirm.ok"), noCancel };
       return new Promise<boolean>((resolve) => {
-        confirmResolver = resolve;
+        openConfirm(this, { message, confirmLabel: confirmLabel ?? t("confirm.ok"), noCancel }, (c) =>
+          resolve(c === "ok"),
+        );
+      });
+    },
+    /**
+     * 三択の確認 (OK / 代わりの操作 / キャンセル)。二択の確認でキャンセルに「別のやり方で進める」
+     * を担わせると中止の経路が消える (2026-12-01、パッケージ削除のキャンセルで一覧から外れた)。
+     */
+    askChoice(message: string, confirmLabel: string, altLabel: string): Promise<ConfirmChoice> {
+      return new Promise<ConfirmChoice>((resolve) => {
+        openConfirm(this, { message, confirmLabel, altLabel }, resolve);
       });
     },
     // ConfirmDialog のボタンから呼ぶ。ダイアログを閉じて Promise を解決する。
-    resolveConfirm(ok: boolean) {
+    // true = OK / "alt" = 代わりの操作 / false = キャンセル。
+    resolveConfirm(choice: boolean | "alt") {
       this.confirmDialog = null;
-      confirmResolver?.(ok);
+      confirmResolver?.(choice === "alt" ? "alt" : choice ? "ok" : "cancel");
       confirmResolver = null;
     },
 
@@ -2114,8 +2146,10 @@ ${body}`, t("rename.ok"), true);
     // パスを一覧から外す。
     async removePackage(path: string) {
       // セーブ (autosave + 手動スロット) は app_data/saves のファイルなので、一覧からパスを
-      // 消すだけでは孤児として残り続ける。セーブがあるパッケージなら削除するか確認する
-      // (キャンセル = セーブは残す = パスを再追加すれば「続きから」もスロットも復活する)。
+      // 消すだけでは孤児として残り続ける。セーブがあるパッケージなら三択で確かめる:
+      // セーブも削除 / 一覧から外すだけ (セーブは残る = パスを再追加すれば「続きから」も
+      // スロットも復活する) / キャンセル (何もしない)。
+      // 2026-12-01 まではキャンセルが「外すだけ」を担っており、中止できなかった。
       const entry = this.packages.find((p) => p.path === path);
       if (entry?.autosave_turn != null || entry?.has_slots) {
         const title = entry.title || path;
@@ -2123,7 +2157,9 @@ ${body}`, t("rename.ok"), true);
           entry.autosave_turn != null
             ? t("store.deleteSaveConfirm", { title, turn: entry.autosave_turn })
             : t("store.deleteSlotsConfirm", { title });
-        if (await this.askConfirm(msg, t("store.deleteConfirmOk"))) {
+        const choice = await this.askChoice(msg, t("store.removeWithSavesOk"), t("store.removeOnlyOk"));
+        if (choice === "cancel") return;
+        if (choice === "ok") {
           try {
             await invoke("delete_autosave", { packagePath: path });
           } catch (e) {

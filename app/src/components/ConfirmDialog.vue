@@ -6,6 +6,8 @@
  * 握り、OK/キャンセルで store.resolveConfirm(bool) が askConfirm() の Promise を解決する。
  *
  * - 幕クリック / Esc / キャンセル = false、OK = true。
+ * - `altLabel` があれば OK とキャンセルの間に 3 つ目のボタン (= "alt"、store.askChoice)。
+ *   キャンセルは三択でも常に「何もしない」。
  * - 開いたら OK ボタンへフォーカス (Enter で即決定できる)。
  */
 import { ref, watch, nextTick } from "vue";
@@ -57,6 +59,14 @@ function onKey(e: KeyboardEvent) {
           @click="game.resolveConfirm(false)"
         >
           {{ t("confirm.cancel") }}
+        </button>
+        <button
+          v-if="game.confirmDialog.altLabel"
+          data-testid="confirm-alt"
+          class="rounded border border-ash px-3 py-1.5 text-sm text-parchment hover:bg-ash/60"
+          @click="game.resolveConfirm('alt')"
+        >
+          {{ game.confirmDialog.altLabel }}
         </button>
         <button
           ref="okBtn"
