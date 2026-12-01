@@ -34,6 +34,7 @@ order:
   - 51_facts_policy
   - 52_tts
   - 53_image_style
+  - 54_language
   - 60_characters
   - 61_memoria
   - 62_campaign
@@ -58,6 +59,11 @@ topics:
     slice: 53_image_style
     summary: 挿絵の画風 (image_style) — プレイヤーが生成する一枚絵への作者の指針
     keywords: [挿絵, 画風, image_style, 画像生成, イラスト]
+  - id: language
+    kind: manifest
+    slice: 54_language
+    summary: 語りの言語 (language) — GM の語り・あらすじ・エピローグを書く言語 (ja | en、省略時は UI の言語)
+    keywords: [言語, language, 英語, 日本語, English, 語りの言語]
   - id: tts
     kind: manifest
     slice: 52_tts

@@ -13,7 +13,7 @@
 //! ターンを汚染する経路も無い)。生成失敗は skip して従来表示 (結末文 + バナー) へ
 //! フォールバック — `GoalDef.narration` が土台なので幕が裸にならない。
 
-use gm_core::{GoalDef, Scenario};
+use gm_core::{GoalDef, Lang, Scenario};
 use llm_client::{ChatMessage, LlmClient};
 
 use crate::error::HarnessError;
@@ -71,6 +71,8 @@ pub struct EpilogueRequest {
     pub chronicle: Vec<String>,
     /// 最後の場面 (last_narration)。空なら節ごと省く。
     pub last_narration: String,
+    /// 書く言語 (spec 40 = 語りの言語。scenario の宣言 > UI の言語)。
+    pub language: Lang,
 }
 
 impl EpilogueRequest {
@@ -84,8 +86,10 @@ impl EpilogueRequest {
          固有名 (人物・場所・アイテム) は記録の表記のまま使う。\n\
          - これから起きること (後日談) は、結末と演出指示に沿って自由に想像してよい。\n\
          - 長さは 600 字程度を目安に。\n\
-         - 出力はエピローグ本文のみ (前置き・見出しを付けない)。"
+         - 出力はエピローグ本文のみ (前置き・見出しを付けない)。\n"
             .to_string()
+            // spec 40 Q4: 語りの言語で書かせる (規律の最後の 1 行、その言語で)。
+            + crate::prompt::prose_language_rule(self.language)
     }
 
     /// 素材 (user)。空の節は省く (ノイズを足さない)。
@@ -117,12 +121,14 @@ impl EpilogueRequest {
 
 /// 到達 goal + 旅路の記録から生成リクエストを組む (純粋)。
 /// 予算は**新しい方優先**で拾い、提示は古い順 — `synopsis_note`/`history_note` と同じ流儀。
+/// `ui_lang` は UI の言語。書く言語は語りと同じく scenario の `language` が勝つ (spec 40)。
 pub fn build_epilogue_request(
     scenario: &Scenario,
     goal: &GoalDef,
     synopsis: &[SynopsisEntry],
     history: &[TurnLog],
     last_narration: &str,
+    ui_lang: Lang,
 ) -> EpilogueRequest {
     let goal_label =
         if goal.title.trim().is_empty() { goal.id.clone() } else { goal.title.clone() };
@@ -150,6 +156,7 @@ pub fn build_epilogue_request(
         synopsis: budget_newest(&syn_blocks, SYNOPSIS_BUDGET),
         chronicle: budget_newest(&chron_lines, CHRONICLE_BUDGET),
         last_narration: last_narration.trim().to_string(),
+        language: crate::prompt::narration_language(scenario, ui_lang),
     }
 }
 
@@ -242,7 +249,7 @@ locations:
             TurnLog { turn: 15, summary: "圧縮済みの行 (出ないはず)".into(), ..Default::default() },
             TurnLog { turn: 16, summary: "魔と対峙し、聖剣を掲げた".into(), ..Default::default() },
         ];
-        let req = build_epilogue_request(&sc, &goal, &synopsis, &history, "光が満ちた。");
+        let req = build_epilogue_request(&sc, &goal, &synopsis, &history, "光が満ちた。", Lang::Ja);
 
         let msgs = epilogue_messages(&req);
         assert_eq!(msgs.len(), 2, "system + user のみ (tools 無し)");
@@ -262,6 +269,25 @@ locations:
         assert!(user.contains("光が満ちた"), "最後の場面");
         assert!(user.contains("剣と魔法のファンタジー"), "世界観");
         assert!(user.contains("アルト — 見習い剣士"), "主人公");
+    }
+
+    /// 【spec 40 Q4】エピローグも語りの言語で書かせる。言語は語りと同じ解決
+    /// (scenario の宣言 > UI の言語) で、system の規律の最後の 1 行に出る。
+    #[test]
+    fn epilogue_is_written_in_the_narration_language() {
+        let (sc, goal) = scenario_with_goal();
+        let ui_en = build_epilogue_request(&sc, &goal, &[], &[], "", Lang::En);
+        assert_eq!(ui_en.language, Lang::En, "無宣言なら UI の言語");
+        let sys = epilogue_messages(&ui_en)[0].content.clone();
+        assert!(sys.trim_end().ends_with(crate::prompt::prose_language_rule(Lang::En)), "{sys}");
+        assert!(sys.contains("in English"), "{sys}");
+
+        let mut declared = sc.clone();
+        declared.language = Some(Lang::Ja);
+        let req = build_epilogue_request(&declared, &goal, &[], &[], "", Lang::En);
+        assert_eq!(req.language, Lang::Ja, "宣言が UI の言語に勝つ");
+        let sys = epilogue_messages(&req)[0].content.clone();
+        assert!(sys.trim_end().ends_with(crate::prompt::prose_language_rule(Lang::Ja)), "{sys}");
     }
 
     /// 【素材予算】経緯は新しい方優先で 2400 字に収め、溢れた古い方は落ちる
@@ -287,7 +313,7 @@ locations:
                 ..Default::default()
             })
             .collect();
-        let req = build_epilogue_request(&sc, &goal, &[], &history, "");
+        let req = build_epilogue_request(&sc, &goal, &[], &history, "", Lang::Ja);
 
         let total: usize = req.chronicle.iter().map(|l| l.chars().count()).sum();
         assert!(total <= 2400, "経緯は予算内: {total}");

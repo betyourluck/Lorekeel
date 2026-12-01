@@ -367,6 +367,10 @@
         "doc": "挿絵の画風指針 (spec 24)。宣言があれば全モジュールへ注入 (セッション単位 — 章の途中で 画風が変わると違和感になる)。省略時は各 scenario の宣言 (既定 空)。"
       },
       {
+        "name": "language",
+        "doc": "語りの言語 (spec 40)。ja | en。宣言があれば全モジュールへ注入 (セッション単位 — 章の途中で 語りの言語が変わると混ざる)。省略時は各 scenario の宣言、それも無ければ UI の言語。"
+      },
+      {
         "name": "player",
         "doc": "主人公を一度だけ宣言 → harness が各モジュールへ注入 (継承)。"
       },
@@ -665,6 +669,10 @@
       {
         "name": "internal_stats",
         "doc": "GM もプレイヤーも見ない engine 内部の帳簿 stat (タイマー record_turn の刻みや repeatable カウンタ、2026-07-19 命名整理で hidden_stats の旧義を分離)。engine 内部値を全提示層 (UI の状態パネル / prompt の state_brief / CLI) が skip する。engine は使わない提示ヒント (非検証・キーは開集合ゆえ宣言不要)。全 entity に効く。 (「プレイヤーには隠すが GM は見る秘密」は Self::hidden_stats。)"
+      },
+      {
+        "name": "language",
+        "doc": "語りの言語 (spec 40)。engine 非使用・非検証の提示層素材 — GM (と あらすじ・エピローグ) に 「この言語で書け」と告げるだけ。作者の文字列 (ビート・名前・出口) はこの言語のまま画面に出るので、 宣言すれば語りがそれと揃う。None (無宣言) なら UI の言語 (run_turn の lang)。 値は閉じた ja | en 。package.yaml の language から注入もできる (package が勝つ)。"
       },
       {
         "name": "locations"

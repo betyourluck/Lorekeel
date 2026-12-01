@@ -167,6 +167,44 @@ pub fn gm_system_prompt(scenario: &Scenario, dev: bool) -> String {
     }
 }
 
+/// 語りの言語 (spec 40): scenario の宣言 (package.yaml から注入済み) > UI の言語 (`fallback`)。
+///
+/// パッケージの言語で語るのが、作者の文字列 (ビート・名前・出口) と混ざらない唯一の道。
+/// 無宣言なら、プレイヤーが読める言語として UI の言語を使う (spec 23「卓の言語 = ホストの言語」と一致)。
+pub fn narration_language(scenario: &Scenario, fallback: Lang) -> Lang {
+    scenario.language.unwrap_or(fallback)
+}
+
+/// 1 本目の system の**末尾** (多人数なら [`party_note`] の後ろ) に置く「語りの言語」の節 (spec 40)。
+///
+/// 節は**その言語で**書く — 日本語の規律の中の英語の節は、出力の言語の指示として際立つ。
+/// 中身は 3 点: 地の文・台詞・summary をその言語で書く / 規律が日本語でも従う / id は書き換えない。
+/// 解決した言語はセッション中に変わらないので、安定プレフィックスは byte 不変 (キャッシュ無風)。
+/// 日本語でも出す (仕組みを 1 つにし、日本語のパッケージが英語に寄るモデルにも同じ形で効かせる)。
+pub fn narration_language_block(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Ja => {
+            "# 語りの言語\n\
+             日本語。narration の地の文・台詞と summary はすべて日本語で書く。\
+             id (speaker・ops) は盤面のとおりに書く。"
+        }
+        Lang::En => {
+            "# Narration language\n\
+             English. Write every narration segment (prose and dialogue) and the summary in English, \
+             even though the instructions above are in Japanese. Keep ids (speaker, ops) exactly as given."
+        }
+    }
+}
+
+/// あらすじ (spec 10) とエピローグ (spec 11) の規律に足す 1 行 (spec 40 Q4)。
+/// どちらもプレイヤーが読む出力で、指示が日本語のままだと英語の記録から日本語で書きうる。
+pub fn prose_language_rule(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Ja => "- 本文は日本語で書く。",
+        Lang::En => "- Write the text in English, even though these instructions are in Japanese.",
+    }
+}
+
 /// `LOREKEEL_DEV_MODE` が truthy なら開発者モード。env 直読み (`LLM_DEBUG` と同流儀 —
 /// app/CLI/run_turn の signature を変えずに効かせる)。未設定・空・偽値は false。
 pub fn dev_mode_enabled() -> bool {

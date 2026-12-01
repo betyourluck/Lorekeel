@@ -1,6 +1,7 @@
 # spec 40 — 語りの言語
 
-**Status**: **rev0 草案（2026-12-02 起草）**。下の Q1〜Q4 をユーザーの決定待ち。実装は決定の後。
+**Status**: **rev1 確定（2026-12-02 起草 → 同日、Q1〜Q4 をユーザーが推奨どおりに決定 = C・(i)・`ja | en`・あらすじとエピローグを含める）**。
+実装は末尾「実装の記録」。Phase C（実測）は鍵がユーザーの手元なので未実施。
 
 ## 動機
 
@@ -70,8 +71,9 @@ GM は**どの言語で語るかを一度も告げられていない**。spec 35
   (ii) の毎ターンの増分は小さいが、まず 1 箇所で効くかを確かめる。
 - 1 行は**その言語で**書く（英語なら英語）。日本語の規律の中に英語の 1 行があると、出力の言語の指示として際立つ。中身は 3 点:
   地の文・台詞・summary をその言語で書く / 規律が日本語でも従う / id（speaker・ops）は書き換えない。
-  - ja: `- **語りの言語: 日本語。** 地の文・台詞・summary はすべて日本語で書く。`
-  - en: `- **Narration language: English.** Write every narration segment, every line of dialogue and the summary in English, even though these instructions are in Japanese. Keep ids (speaker, ops) exactly as given.`
+  （実装した文面。見出しつきの節にした = 直前の節の続きと読まれないように）
+  - ja: `# 語りの言語` / `日本語。narration の地の文・台詞と summary はすべて日本語で書く。id (speaker・ops) は盤面のとおりに書く。`
+  - en: `# Narration language` / `English. Write every narration segment (prose and dialogue) and the summary in English, even though the instructions above are in Japanese. Keep ids (speaker, ops) exactly as given.`
 - **日本語でも 1 行を出す**（推奨）。仕組みを 1 つにし、日本語のパッケージが英語に寄るモデルにも同じ形で効かせる。
   代わりに日本語の卓の system も 1 行ぶん変わる。既存のテスト 1 本（単騎の system が多人数の機構で 1 バイトも変わらない）は、比べる相手に同じ 1 行を足して直す（テストの狙いは変わらない）。
 
@@ -114,3 +116,31 @@ GM は**どの言語で語るかを一度も告げられていない**。spec 35
 - **台帳**: `data_contract.yaml`（PackageManifest / Scenario / inject_package）/ `docs/package_spec/10_manifest.md` と `play spec-assemble` での作り直し（鮮度のテストは `UPDATE_PACKAGE_SPEC=1`）/
   spec 23 の「言語」/ CLAUDE.md の索引 1 行 / `docs/ledger/status.md` / テスト数。
   **作者向け仕様が変わるので、outcast の写し（`outcast\kataribe\frontend\public\package_spec.md`）の更新が要る**。
+
+## 実装の記録（2026-12-02、Phase 0〜B）
+
+上の計画からの違い: `gm_system_prompt` の引数は変えず、節は `run_turn` が `party_note` の後ろに足す（system の最後に来るように）。
+関数名は `prompt::narration_language`（解決）/ `narration_language_block`（GM の節）/ `prose_language_rule`（あらすじとエピローグの 1 行）。
+
+| 何を | どこ |
+|---|---|
+| `Scenario.language: Option<Lang>`（serde は既存の `ja` / `en`、それ以外は load エラー）| `crates/gm_core/src/spine.rs` |
+| `PackageManifest.language` と `inject_package`（package が勝つ）| `crates/harness/src/package.rs` |
+| 解決（scenario の宣言 > `lang`）と GM の節・あらすじとエピローグの 1 行 | `crates/harness/src/prompt.rs` |
+| 節を 1 本目の system の最後に足す（`run_turn` の引数は不変）| `crates/harness/src/turn.rs` |
+| `SynopsisRequest.language`・`Synopsis::build_request(history, job, language)` | `crates/harness/src/synopsis.rs` |
+| `EpilogueRequest.language`・`build_epilogue_request(..., ui_lang)` が同じ解決 | `crates/harness/src/epilogue.rs` |
+| CLI と app が解決した言語を渡す（あらすじは遷移元のモジュールで解決 = scenario を差し替える前）| `crates/harness/src/main.rs` / `app/src-tauri/src/commands/play.rs` |
+| 同梱 4 本に `language: ja` | `packages/*/package.yaml` |
+| 作者向け仕様（10_manifest の 1 行 + 断片 `54_language` + index の topic）と語彙フィクスチャの作り直し | `docs/package_spec/` / `app/src/editorVocabulary.fixture.json` |
+
+PoC（どれも実装の前に落ちるのを確かめた）:
+
+- harness `lib.rs`: `spec40_undeclared_package_narrates_in_ui_language` / `spec40_declared_language_beats_ui_language` /
+  `spec40_package_language_is_injected_and_wins` / `spec40_language_block_is_stable_and_last_in_first_system` / `spec40_language_is_a_closed_value`
+- harness `package.rs`: `manifest_language_is_known_and_closed` / `shipped_packages_declare_their_language`（足す前の 4 本に宣言が無いことを確かめてから）
+- harness `synopsis.rs` `synopsis_system_states_the_language` / `epilogue.rs` `epilogue_is_written_in_the_narration_language`
+  （先に引数と欄だけ通してコンパイルを通し、規律の 1 行が無いことで落ちるのを確かめた）
+- 既存の 1 本（単騎の system が多人数の機構で変わらない）は比べる相手に節を足して直した。
+
+残り: Phase C（実測）。`D:\語り部\station_of_sand_girl_en\package.yaml` に `language: en` を足すかはユーザーの判断（repo の外）。

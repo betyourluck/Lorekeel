@@ -10,6 +10,7 @@ version: 0.1.0
 engine: ">=0.1"
 
 entry: campaign.yaml
+language: ja
 
 world: |
   古い洋館の書斎。鍵のかかった引き出しを巡る、ささやかな脱出劇。

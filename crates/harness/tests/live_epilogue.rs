@@ -78,7 +78,7 @@ async fn epilogue_generation_latency_with_and_without_effort() {
     }];
     let last = "像の奥で、湖山だったものがゆっくりと振り返った。あなたは目を逸らせない。\
                 水面の下から、螺旋がこちらを見ている。夜明け前、あなたは洋館を後にした。";
-    let req = build_epilogue_request(&scenario, goal, &synopsis, &history(), last);
+    let req = build_epilogue_request(&scenario, goal, &synopsis, &history(), last, gm_core::Lang::Ja);
     let msgs = epilogue_messages(&req);
     let chars: usize = msgs.iter().map(|m| m.content.chars().count()).sum();
     eprintln!("prompt chars={chars}");

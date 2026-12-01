@@ -1180,6 +1180,12 @@ pub struct Scenario {
     /// プレイヤー側の設定一本になった)。package.yaml の `image_style` から注入もできる。
     #[serde(default)]
     pub image_style: String,
+    /// 語りの言語 (spec 40)。**engine 非使用・非検証の提示層素材** — GM (と あらすじ・エピローグ) に
+    /// 「この言語で書け」と告げるだけ。作者の文字列 (ビート・名前・出口) はこの言語のまま画面に出るので、
+    /// 宣言すれば語りがそれと揃う。`None` (無宣言) なら UI の言語 (`run_turn` の `lang`)。
+    /// 値は閉じた `ja | en` ([`crate::Lang`])。package.yaml の `language` から注入もできる (package が勝つ)。
+    #[serde(default)]
+    pub language: Option<crate::Lang>,
     /// 役職のランダム割り当て (spec 06 Phase A)。宣言があれば [`Self::initial_state`] が
     /// 専用ストリームで shuffle して配る。詳細は [`RoleAssignment`]。
     #[serde(default)]

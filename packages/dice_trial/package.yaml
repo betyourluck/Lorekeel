@@ -11,6 +11,7 @@ description: >-
 author: Lorekeel
 version: "0.1"
 entry: scenarios/main.yaml
+language: ja
 world: |
   地下深くの試練の間。古の番人が拵えた二つの試練だけが出口を封じている。
   ここでは運命は既に転がっており、挑む者はそれを開くだけだと言い伝えられる。

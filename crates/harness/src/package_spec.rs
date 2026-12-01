@@ -56,6 +56,7 @@ pub const SLICES: &[Slice] = &[
     slice!("51_facts_policy"),
     slice!("52_tts"),
     slice!("53_image_style"),
+    slice!("54_language"),
     slice!("60_characters"),
     slice!("61_memoria"),
     slice!("62_campaign"),

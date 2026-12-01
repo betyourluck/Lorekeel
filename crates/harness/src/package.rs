@@ -52,6 +52,10 @@ pub struct PackageManifest {
     /// 画風が変わると違和感になる)。省略時は各 scenario の宣言 (既定 空)。
     #[serde(default)]
     pub image_style: Option<String>,
+    /// 語りの言語 (spec 40)。`ja | en`。宣言があれば全モジュールへ注入 (セッション単位 — 章の途中で
+    /// 語りの言語が変わると混ざる)。省略時は各 scenario の宣言、それも無ければ UI の言語。
+    #[serde(default)]
+    pub language: Option<gm_core::Lang>,
 }
 
 /// 主人公の宣言。各モジュールの `initial_stats`/`initial_skills` へ注入される。
@@ -181,6 +185,10 @@ pub fn inject_package(scenario: &mut Scenario, manifest: &PackageManifest) {
     // 挿絵の画風もセッション単位 (spec 24)。
     if let Some(style) = &manifest.image_style {
         scenario.image_style = style.clone();
+    }
+    // 語りの言語もセッション単位 (spec 40)。
+    if let Some(lang) = manifest.language {
+        scenario.language = Some(lang);
     }
     if let Some(p) = &manifest.player {
         for (k, v) in &p.stats {
@@ -626,6 +634,43 @@ mod manifest_lint_tests {
             "globals 直下の typo がパス付きで出る: {warns:?}"
         );
         assert!(!warns.iter().any(|w| w.contains("「title」") || w.contains("「stats」")));
+    }
+
+    /// 【spec 40】package.yaml の `language` は既知キー (lint に鳴らない)。値は ja | en の閉じた値で、
+    /// 綴り誤りは manifest の読み込みエラー (取りうる値を名指し)。
+    #[test]
+    fn manifest_language_is_known_and_closed() {
+        let warns = manifest_lints("title: t\nentry: scenarios/a.yaml\nlanguage: en\n");
+        assert!(warns.is_empty(), "language は既知キー: {warns:?}");
+
+        let dir = std::env::temp_dir()
+            .join(format!("lorekeel_test_manifest_language_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("作れる");
+        std::fs::write(dir.join("package.yaml"), "title: t\nentry: scenarios/a.yaml\nlanguage: english\n")
+            .expect("書ける");
+        let err = read_manifest(&dir).expect_err("english は取りうる値でない");
+        let msg = err.to_string();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(msg.contains("english") && msg.contains("ja") && msg.contains("en"), "{msg}");
+    }
+
+    /// 【spec 40】同梱のパッケージは語りの言語を宣言する (本文が日本語なので `ja`)。
+    /// 宣言が無いと英語の UI では英語の語りに日本語のビートが混ざる。
+    #[test]
+    fn shipped_packages_declare_their_language() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packages");
+        let mut checked = 0;
+        for entry in std::fs::read_dir(&root).expect("packages/ がある") {
+            let dir = entry.expect("読める").path();
+            if !dir.join("package.yaml").is_file() {
+                continue;
+            }
+            let m = read_manifest(&dir).expect("manifest が読める");
+            assert_eq!(m.language, Some(gm_core::Lang::Ja), "{}: language: ja が無い", dir.display());
+            checked += 1;
+        }
+        assert!(checked > 0, "検査対象の package.yaml が 1 つも無い");
     }
 
     /// 【偽陽性ゼロ】同梱の配布パッケージ全ての manifest が無警告であること。
