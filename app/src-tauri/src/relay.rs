@@ -192,13 +192,7 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!(
-            "kataribe_relay_{tag}_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let d = crate::test_support::unique_temp_dir(&format!("relay_{tag}"));
         std::fs::create_dir_all(&d).unwrap();
         d
     }

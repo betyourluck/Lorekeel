@@ -361,8 +361,7 @@ mod tests {
     use super::*;
 
     fn tmp_env(name: &str, body: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("lorekeel_secret_{name}_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_support::unique_temp_dir(&format!("secret_{name}"));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join(".env");
         std::fs::write(&p, body).unwrap();

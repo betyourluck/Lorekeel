@@ -165,16 +165,14 @@ mod tests {
     use super::*;
 
     fn tmp(name: &str) -> std::path::PathBuf {
-        let p = std::env::temp_dir().join(name);
-        let _ = std::fs::remove_dir_all(&p);
-        p
+        crate::test_support::unique_temp_dir(name)
     }
 
     /// 旧フォルダが在り新側が空 → コピーされ、旧側は**残る** (移動ではない)。
     /// 卓のキャッシュ (`packages/table`) は運ばない。
     #[test]
     fn migrates_once_and_keeps_the_old_folder() {
-        let root = tmp("lorekeel_rename_case1");
+        let root = tmp("rename_case1");
         let old = root.join(OLD_IDENTIFIER);
         let new = root.join("jp.lorekeel.app");
         std::fs::create_dir_all(old.join("saves")).unwrap();
@@ -215,7 +213,7 @@ mod tests {
     /// (知らない旧名を知らせても混乱にしかならない)。
     #[test]
     fn fresh_install_gets_no_notice() {
-        let root = tmp("lorekeel_rename_case2");
+        let root = tmp("rename_case2");
         let new = root.join("jp.lorekeel.app");
         std::fs::create_dir_all(&new).unwrap();
         assert_eq!(migrate(&new), RenameNotice::default());

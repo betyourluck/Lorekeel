@@ -458,8 +458,7 @@ mod tests {
             ]
         );
 
-        let dir = std::env::temp_dir().join(format!("lorekeel_jev_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_support::unique_temp_dir("jev");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(".env");
         std::fs::write(&path, "LLM_API_KEY=k\nLOREKEEL_DEV_MODE=false\nJEV_ACCOUNT_ID=old\n").unwrap();
@@ -496,10 +495,9 @@ mod tests {
     #[test]
     fn summary_timeout_and_profile_do_not_clobber_each_other() {
         use super::upsert_env;
-        let dir = std::env::temp_dir().join(format!("lorekeel_env_{}", std::process::id()));
+        let dir = crate::test_support::unique_temp_dir("env");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(".env");
-        let _ = std::fs::remove_file(&path);
 
         // ① タイムアウトを 300 秒に。
         upsert_env(&path, &[("SUMMARY_LLM_TIMEOUT_SECS".into(), "300".into())]).unwrap();
@@ -540,10 +538,9 @@ mod tests {
         let keys: Vec<&str> = ed.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(keys, ["EDITOR_LLM_BASE_URL", "EDITOR_LLM_MODEL", "EDITOR_LLM_API_KEY"]);
 
-        let dir = std::env::temp_dir().join(format!("lorekeel_env_editor_{}", std::process::id()));
+        let dir = crate::test_support::unique_temp_dir("env_editor");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(".env");
-        let _ = std::fs::remove_file(&path);
         upsert_env(&path, &[("SUMMARY_LLM_TIMEOUT_SECS".into(), "300".into())]).unwrap();
         upsert_env(&path, &profile_env_updates("SUMMARY", "".into(), "cheap".into(), "".into())).unwrap();
         upsert_env(&path, &ed).unwrap();

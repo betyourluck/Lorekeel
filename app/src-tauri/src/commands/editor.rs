@@ -476,8 +476,7 @@ mod tests {
     #[test]
     fn delete_view_reflects_removal_in_both_files_and_media() {
         use super::delete_editor_file_view;
-        let dir = std::env::temp_dir().join(format!("lorekeel_editor_delview_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_support::unique_temp_dir("editor_delview");
         std::fs::create_dir_all(dir.join("scenarios")).unwrap();
         std::fs::create_dir_all(dir.join("images")).unwrap();
         std::fs::write(dir.join("package.yaml"), "title: t
