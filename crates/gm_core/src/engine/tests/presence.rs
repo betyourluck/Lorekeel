@@ -580,3 +580,72 @@ fn adjudicate_does_not_fire_triggers() {
     assert!(!s.flag("promise_remembered"), "adjudicate は発火させない (純粋)");
     assert!(s.fired.is_empty(), "adjudicate は fired を変えない");
 }
+
+
+/// 【着くと居る人物 (spec 39)】移動を語るターンの GM に見せる「行き先の顔ぶれ」は、写しへ move を当てた
+/// **本物の適用**で決まる。静的な `present` だけでなく、到着時のトリガーでの同行 (station の Sayo の型)・
+/// 来訪者の破棄・配置 (`move_character`) も同じ経路で通る。通れない出口は None。算出しても正本は動かない。
+#[test]
+fn present_on_arrival_runs_the_real_move_on_a_copy() {
+    let yaml = r#"
+title: t
+start: square
+allowed_flags: [met, vault_open]
+goal: { kind: always }
+characters:
+  guide: { name: 案内人 }
+  owner: { name: 店主 }
+  visitor: { name: 客 }
+  scout: { name: 斥候 }
+locations:
+  square:
+    description: 広場
+    present: [guide]
+    exits: [{ to: shop }, { to: lab }, { to: vault, gate: { kind: flag_is, key: vault_open, value: true } }]
+  shop: { description: 店, present: [owner], exits: [{ to: square }] }
+  lab: { description: 研究室, exits: [{ to: square }] }
+  vault: { description: 金庫, exits: [] }
+triggers:
+  - id: guide_follows_to_shop
+    when: { kind: all, of: [{ kind: flag_is, key: met, value: true }, { kind: location_is, at: shop }] }
+    effects: [ { op: set_presence, entity: guide, present: true, volatile: true } ]
+    repeatable: true
+"#;
+    let sc = Scenario::from_yaml(yaml).unwrap();
+    assert_eq!(sc.validate(), Vec::new(), "{:?}", sc.validate());
+    let mut s = sc.initial_state(7);
+    let names = |v: Option<BTreeSet<String>>| v.map(|set| set.into_iter().collect::<Vec<_>>());
+
+    // 静的な present: 店には店主。研究室は誰もいない (案内人は広場の土台にしか居ない)。
+    assert_eq!(names(present_on_arrival(&s, &sc, "shop")), Some(vec!["owner".to_string()]));
+    assert_eq!(names(present_on_arrival(&s, &sc, "lab")), Some(vec![]));
+    // 通れない出口 (gate 未達) と、出口の無い行き先は None。
+    assert_eq!(present_on_arrival(&s, &sc, "vault"), None);
+    assert_eq!(present_on_arrival(&s, &sc, "nowhere"), None);
+
+    // 到着時のトリガーでの同行: 出会った後は、店へ行くと案内人も居る (GM が「残してきた」と書いた型)。
+    s.flags.insert("met".into(), true);
+    assert_eq!(
+        names(present_on_arrival(&s, &sc, "shop")),
+        Some(vec!["guide".to_string(), "owner".to_string()])
+    );
+    assert_eq!(names(present_on_arrival(&s, &sc, "lab")), Some(vec![]), "トリガーの無い行き先には来ない");
+
+    // 来訪者 (揮発) は広場を離れると消える / 配置した斥候は配置先にだけ居る。
+    s.present_overrides.insert(
+        "visitor".into(),
+        crate::state::PresenceOverride::Volatile { present: true, at: "square".into() },
+    );
+    s.present_overrides.insert("scout".into(), crate::state::PresenceOverride::Placed { at: "lab".into() });
+    assert!(sc.present_at(&s).contains("visitor"), "いまは広場に客が居る");
+    assert_eq!(names(present_on_arrival(&s, &sc, "lab")), Some(vec!["scout".to_string()]));
+    assert!(!present_on_arrival(&s, &sc, "shop").unwrap().contains("visitor"), "来訪者は移動で消える");
+    assert!(!present_on_arrival(&s, &sc, "shop").unwrap().contains("scout"), "配置は配置先にだけ居る");
+
+    // 算出は写しで閉じる: 正本・RNG・発火済み・ターンは動かない。
+    let before = s.clone();
+    for to in ["shop", "lab", "vault"] {
+        let _ = present_on_arrival(&s, &sc, to);
+    }
+    assert_eq!(s, before, "算出しても正本は無傷");
+}

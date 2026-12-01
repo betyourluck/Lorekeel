@@ -32,19 +32,26 @@ PowerShell で repo の直下から。1 モデル 30 ターン (3 本 × 10 行)
 
 ```powershell
 ./measure/spec35_phase_e/run.ps1 -Preset dryrun -MaxLines 1   # 課金なしの結線確認 (接続先に繋がらないことを確かめる)
-./measure/spec35_phase_e/run.ps1 -Preset sakura               # さくら AI Engine Qwen3.6 (弱いモデル枠)
+./measure/spec35_phase_e/run.ps1 -Preset sakura               # さくら AI Engine Kimi-K2.6 (弱いモデル枠。2026-12-01 は見送り = 無料か安くなったら)
+./measure/spec35_phase_e/run.ps1 -Preset sakura -Lenient      # 同じモデルで「台詞の話者を緩く扱う」を ON (逃げ道の効き目)
+./measure/spec35_phase_e/run.ps1 -Preset sakura -NoTools      # ツールを送らない経路 (①の本命 = 文字列で返る率)
 ./measure/spec35_phase_e/run.ps1 -Preset muse                 # Meta muse-spark-1.3
 ./measure/spec35_phase_e/run.ps1 -Preset gpt6                 # OpenAI gpt-6-luna
-./measure/spec35_phase_e/run.ps1 -Preset grok                 # xAI grok-4.3 (repo の .env の鍵を使う。E-1 で 2 周済み)
-./measure/spec35_phase_e/run.ps1 -Preset gemini               # Google gemini-4-argon
+./measure/spec35_phase_e/run.ps1 -Preset grok                 # xAI grok-4.7 (鍵は repo の .env。2026-12-01 に回し済み)
+./measure/spec35_phase_e/run.ps1 -Preset gemini               # Google gemini-3.8-flash
 ./measure/spec35_phase_e/run.ps1 -Preset opus                 # Anthropic claude-opus-5-5 (最も高いので最後)
 ```
 
 - **API キーは実行のたびに伏せ字で入力**する (CLI は OS の資格情報ストアを読まない)。このプロセスの環境変数にだけ渡し、
-  終わったら元に戻す。ファイルには書かない。grok だけは repo の `.env` の鍵を使う。
+  終わったら元に戻す。ファイルには書かない。grok だけは repo の `.env` の鍵を使う (接続先とモデル名は登録と同じ値で上書きする)。
 - 1 本だけ回すときは `-Package friday_lemmon` のように指定する。
-- 思考の深さと出力上限は登録モデルと同じ (muse = medium / 16384、gpt6 = medium / 160000、opus と gemini = 未設定 / 16000、
-  sakura = 未設定 / `.env` の 4096)。
+- モデルと思考の深さ・出力上限は登録モデルと同じ (2026-12-01 の settings.json): muse = 未設定 / 16000、gpt6 = high / 16000、
+  opus = medium / 16000、gemini (3.8 flash)・grok (4.7)・sakura (Kimi-K2.6) = 未設定 / `.env` の 4096。登録はどれもツールを使う設定。
+  **2026-10-16 の計画から変わった** (grok 4.3 → 4.7・さくら Qwen3.6 → Kimi-K2.6・Gemini 4-argon → 3.8 flash)。
+- 測定の条件は 2 つの引数で変える。出力フォルダの名前に `-lenient` / `-notools` が付く。
+  - `-Lenient`: `LLM_LENIENT_SPEAKERS=true` (spec 35 の逃げ道。引けない話者名の段を地の文に降ろし、jsonl の `demoted` に残る)。
+    無ければ `false` を明示する (strict)。
+  - `-NoTools`: `LLM_USE_TOOLS=false` (ツールを送らず JSON を content に書かせる経路)。無ければ `true`。
 
 回し終えたら:
 
@@ -56,7 +63,9 @@ python -I measure/spec35_phase_e/report.py (Get-ChildItem measure/spec35_phase_e
 
 E-1 の grok-4.3 では 1 ターンあたり入力約 1 万トークン・出力数百トークンだった。1 モデル 30 ターンで入力約 33 万トークン。
 キャッシュ読みを数えない上限で、opus ≈ $2〜3、gemini ≈ $1、muse と gpt6 ≈ $0.1 未満。思考するモデルは出力が増える。
-`report.py` が登録モデルの単価で上限を出す (キャッシュ読みは jsonl に無いので割り引かない)。
+`report.py` が登録モデルの単価で上限を出す (キャッシュ読みは jsonl に無いので割り引かない。さくらは単価を登録していないので出ない)。
+表の ⑦ は受理された提案の、話者の解決の**前**の行 (2026-12-01 から id の引ける漏れは救済で台詞の段に戻る) で、
+`降格` は `-Lenient` で地の文へ降ろした段の数。
 
 ## 注意
 

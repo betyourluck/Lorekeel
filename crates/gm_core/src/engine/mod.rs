@@ -14,7 +14,7 @@ mod contest;
 mod decision;
 
 pub use adjudicate::adjudicate;
-pub use apply::apply;
+pub use apply::{apply, present_on_arrival};
 pub use contest::{contest_round, ContestEnd, ContestError, ContestRound};
 pub use decision::{
     decision_options, resolve_decision, BuyOption, DecisionChoice, DecisionError, DecisionOptions,

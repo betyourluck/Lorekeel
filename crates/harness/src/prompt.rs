@@ -37,9 +37,11 @@ pub const GM_SYSTEM: &str = "\
 書かれていても、一覧に居なければその人物は**もうそこに居ない** (説明文は静的、一覧が現在)。\
 逆に一覧に居るキャラを不在として扱うな。キャラの登場・退場をあなたが起こすことはできない \
 (それは筋書きの出来事が起こす)。その場に居ない人物との会話・接触を narration に書くな。\
-**主人公が移動しても、NPC は勝手についてこない** — 移動を語るとき、NPC が同行する素振り \
-(一緒に歩き出す・後を追う・連れ立って向かう等) を書くな。同行は筋書きの出来事だけが起こし、\
-移動先に誰が居るかは移動後の『この場にいる』一覧だけが決める。\n\
+**移動先に誰が居るかは、『いま移動できる』の行き先ごとの一覧 (着いたときその場に居る人物) が決める** — \
+move を出して移動を語るターンは、その一覧に沿って到着先を描け (挙がった人物は行き先に居る。同行も先回りも \
+筋書きの出来事がそうする。挙がっていない人物は居ない)。**『ついて来ない』に挙がった NPC は勝手についてこない** — \
+移動を語るとき、その NPC が同行する素振り (一緒に歩き出す・後を追う・連れ立って向かう等) を書くな。\
+行き先の顔ぶれはあなた (GM) だけの知識である — 主人公が着く前に、離れた場所の様子として語るな。\n\
 - **登場人物は『使える能力』に列挙された能力しか使えない。** そこに無い能力 (催眠・予知・隠された力 \
 など) を、その場で思い出したように発揮させてはならない。能力は物語の都合で勝手に開花しない \
 (開花するのは筋書きが定めた出来事のときだけで、それはエンジンが起こす)。未宣言の力で局面を \
@@ -622,14 +624,12 @@ pub fn state_brief(state: &GameState, scenario: &Scenario) -> String {
             .collect::<Vec<_>>()
             .join(" / ")
     };
-    // いまこの場に居る NPC (実効 presence = 場所ベース ± override)。GM が「誰が居るか」を
-    // 知る唯一の経路 — 場所の説明文は静的 (退場後もキャラが書かれたまま) なのでこちらが真実。
-    let present = scenario.present_at(state);
-    let present = if present.is_empty() {
-        "誰もいない (主人公のみ)".to_string()
-    } else {
-        present
-            .iter()
+    // 人物の並びを `名前 (id)` で書く (「この場にいる」と spec 39 の行き先の顔ぶれで共通)。
+    let who = |ids: &std::collections::BTreeSet<String>| -> String {
+        if ids.is_empty() {
+            return "誰もいない (主人公のみ)".to_string();
+        }
+        ids.iter()
             .map(|id| match scenario.characters.get(id).map(|c| c.name.trim()) {
                 Some(name) if !name.is_empty() && name != id => format!("{name} ({id})"),
                 _ => id.clone(),
@@ -637,6 +637,10 @@ pub fn state_brief(state: &GameState, scenario: &Scenario) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     };
+    // いまこの場に居る NPC (実効 presence = 場所ベース ± override)。GM が「誰が居るか」を
+    // 知る唯一の経路 — 場所の説明文は静的 (退場後もキャラが書かれたまま) なのでこちらが真実。
+    let here = scenario.present_at(state);
+    let present = who(&here);
     // いま条件が真になっている投票規則 (#37)。静的な規則 (scenario_brief) + 一般義務 (GM_SYSTEM)
     // だけでは絞られた局面 (夜の狩り) で票が出ないことが実測で再発したため、第三層として
     // 「いま誰が票を出せるか」を生存・属性で絞った名前列挙にし、現在形の義務として突きつける。
@@ -703,6 +707,23 @@ pub fn state_brief(state: &GameState, scenario: &Scenario) -> String {
     // いま通れる出口 (#42、#37 の移動版)。gate はエンジンが毎ターン評価し、通れる先だけを
     // 固有名で突きつける — 一度却下された LLM の「move は失敗する」という回避学習を
     // 現在形の事実で上書きする。出口の無い場所では行ごと出さない。
+    // spec 39: 行き先ごとに「着いたときその場に居る人物」(写しへ move を当てた本物の適用) と
+    // 「いま居て、ついて来ない人物」を添える — GM は移動の語りを適用の前に書くので、到着時の
+    // トリガーで同行する人物を「残してきた」と書いていた (spec 35 E-2)。
+    let arrival = |to: &str| -> String {
+        match gm_core::present_on_arrival(state, scenario, to) {
+            Some(there) => {
+                let left: std::collections::BTreeSet<String> = here.difference(&there).cloned().collect();
+                if left.is_empty() {
+                    format!("\n  - {to}: {}", who(&there))
+                } else {
+                    format!("\n  - {to}: {} / ついて来ない: {}", who(&there), who(&left))
+                }
+            }
+            // gate は通るのに適用が却下される (禁忌など) 行き先は、顔ぶれを断言しない。
+            None => format!("\n  - {to}"),
+        }
+    };
     let exits_now = match scenario.location(&state.location) {
         Some(loc) if !loc.exits.is_empty() => {
             let open: Vec<&str> = loc
@@ -715,8 +736,8 @@ pub fn state_brief(state: &GameState, scenario: &Scenario) -> String {
                 "\n- いま移動できる出口: なし (条件未達。満たせば move が通る)".to_string()
             } else {
                 format!(
-                    "\n- いま移動できる: {} (move op を出せば必ず受理される)",
-                    open.join(", ")
+                    "\n- いま移動できる (move op を出せば必ず受理される。行き先ごとに、着いたときその場に居る人物):{}",
+                    open.iter().map(|to| arrival(to)).collect::<String>()
                 )
             }
         }

@@ -74,6 +74,7 @@ cargo run -p harness --bin play -- spec-vocab / spec-assemble           # 作者
 - ✅ 既成事実 spec 20（ユーザーが宣言し GM が守る。GM の書き込みは撤去済み・facts_policy）
 - 🟡 台詞と地の文の分離 spec 35（話者照合・吹き出し・キャラ別の声）— 残 = Phase E 実測（計器 `play --observe`・道具 `measure/spec35_phase_e/`）
 - 🟡 一貫性検査 spec 32（Jev・開発者モードのみ・観測だけ）— 残 = 新しい問いでのベースライン
+- ✅ 移動を語るターンに行き先の顔ぶれを見せる spec 39（`present_on_arrival`・出口の行に「着くと居る / ついて来ない」）
 - ⬜ 語りを会話履歴へ spec 33 は保留（キャッシュ目的では畳んだ）/ Jev による語りの剪定は見送り（failures #106）
 - ✅ 開発者モードのメタ質問 `<meta: …>`
 - ✅ CLI `play`（`--package` は単発・campaign 両方、`--save` / `--resume`、`edit`、`build`、`lint`、`--observe`）
@@ -105,7 +106,7 @@ cargo run -p harness --bin play -- spec-vocab / spec-assemble           # 作者
 
 ## テスト数
 
-- 2026-12-01: workspace **528**（gm_core 182 + harness 226 + play の bin 9 + 統合 2 + llm_client 109、live 8 本は ignored）/ app backend **97**（ignored 13）/ frontend **267**（unit + mount）。
+- 2026-12-01: workspace **531**（gm_core 183 + harness 228 + play の bin 9 + 統合 2 + llm_client 109、live 8 本は ignored）/ app backend **97**（ignored 13）/ frontend **267**（unit + mount）。
 - 数える手順は 3 本: `cargo test --workspace` / `cd app/src-tauri && cargo test` / `cd app && npm test`。**frontend は `npm run build`（vue-tsc）も走らせる** — vitest は型検査をしない（2026-09-21 に vitest 緑のまま vue-tsc が落ちていた）。
 - テストを足した回はここを書き換える（足した回に数を直さないのが前科のある穴）。これまでの内訳の推移は `docs/ledger/status.md` の「合計」の行。
 

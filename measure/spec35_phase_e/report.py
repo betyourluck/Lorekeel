@@ -40,6 +40,8 @@ PRICES = {
     "gpt-6-luna": (0.1, 0.5),
     "claude-opus-5-5": (4.0, 20.0),
     "gemini-4-argon": (1.5, 9.0),
+    "gemini-3.8-flash": (0.75, 3.75),
+    "grok-4.7": (2.0, 6.0),
 }
 
 
@@ -93,7 +95,10 @@ def summarize(recs):
         "natural_accepted": len(nat),
         "spec35_retries": sum(1 for r in recs for rt in r["retries"] if is_spec35_retry(rt)),
         "all_retries": sum(len(r["retries"]) for r in recs),
+        # ⑦ は受理された提案の、話者の解決の**前**の行 (2026-12-01 以降は id の引ける漏れが救済で台詞の段に戻る)。
         "leaks": sum(len(r.get("format_leaks", [])) for r in recs),
+        # lenient で地の文へ降ろした段 (strict なら 0)。
+        "demoted": sum(len(r.get("demoted", [])) for r in recs),
         "dlg": sum(r["segs"]["dlg"] for r in ok),
         "extra": sum(r["segs"]["extra"] for r in ok),
         "narr": sum(r["segs"]["narr"] for r in ok),
@@ -121,9 +126,18 @@ def line(label, s):
             f" raw {f.get('raw', 0)} 壊れ {f.get('malformed', 0)}"
             f" | ② 話者却下 {s['spk_turns']} (自然 {s['spk_turns_natural']}/{s['natural_accepted']}) {s['spk_codes'] or ''}"
             f" | ④ {s['spec35_retries']}/{s['accepted']} (全やり直し {s['all_retries']})"
-            f" | ⑦ {s['leaks']} | 台詞 {s['dlg']} モブ {s['extra']} (台詞のあるターン {s['dlg_turns']})"
+            f" | ⑦ {s['leaks']} 降格 {s['demoted']} | 台詞 {s['dlg']} モブ {s['extra']} (台詞のあるターン {s['dlg_turns']})"
             f" | 却下後に消えた {s['dropped']}"
             f" | 要求 {s['requests']} 入力 {s['prompt']:,} 出力 {s['completion']:,} {cost(s)}")
+
+
+def turn_blocks(text):
+    """CLI の標準出力をターンごとに割る。行動を読むたびに `> ` が出るが、提案者の失敗 (タイムアウト等) で
+    語りを出さなかったターンは次の `> ` が同じ行に続く (`> > `)。行頭の区切りだけで割ると、それ以降の
+    ターンの本文が 1 つずつずれる (2026-12-01、grok の ui_and_ruka の T9 で踏んだ)。"""
+    while "> > " in text:
+        text = text.replace("> > ", "> \n> ")
+    return text.split("\n> ")[1:]
 
 
 def write_reading(folder, name, recs):
@@ -132,7 +146,7 @@ def write_reading(folder, name, recs):
     if not script.exists():
         script = Path(__file__).parent / "scripts" / f"{name}.txt"
     actions = [l for l in script.read_text(encoding="utf-8").splitlines() if l.strip()]
-    blocks = out.read_text(encoding="utf-8").split("\n> ")[1:] if out.exists() else []
+    blocks = turn_blocks(out.read_text(encoding="utf-8")) if out.exists() else []
     lines = [f"# {folder.name} / {name} — ③⑤⑥と副は手で分類する (specs/35 の Phase E の節)", ""]
     for i, r in enumerate(recs):
         props = [(p["form"], p.get("speakers"), p.get("ops")) for p in r["proposals"]]
@@ -145,7 +159,9 @@ def write_reading(folder, name, recs):
         for d in dropped_after_rejection(r):
             lines.append("  ⚠ 却下後に消えた: " + d)
         for lk in r.get("format_leaks", []):
-            lines.append("  ⑦ 書式の漏れ: " + lk)
+            lines.append("  ⑦ 書式の漏れ (解決の前): " + lk)
+        for dm in r.get("demoted", []):
+            lines.append("  ↓ 地の文へ降ろした: " + json.dumps(dm, ensure_ascii=False)[:300])
         if r["error"]:
             lines.append("  失敗: " + r["error"][:200])
         blk = blocks[i] if i < len(blocks) else ""

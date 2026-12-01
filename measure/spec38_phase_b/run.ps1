@@ -72,6 +72,14 @@ function New-Skeleton([string]$dir) {
     [IO.File]::WriteAllText((Join-Path $dir 'scenarios\main.yaml'), $scenario, $utf8)
 }
 
+# 環境変数を消す / 戻す。**[Environment]::SetEnvironmentVariable(名前, $null, 'Process') は使わない** —
+# PowerShell 7.7 では消したはずの変数が子プロセスに空文字として渡り、CLI の dotenv が「設定済み」と見て
+# .env の値で上書きしない (grok の鍵が「未設定」になった、2026-12-01)。Env: ドライブから消せば渡らない。
+function Clear-ProcessVar([string]$Name) { Remove-Item -Path "Env:$Name" -ErrorAction SilentlyContinue }
+function Restore-ProcessVar([string]$Name, $Value) {
+    if ($null -eq $Value) { Clear-ProcessVar $Name } else { Set-Item -Path "Env:$Name" -Value $Value }
+}
+
 $vars = 'LLM_BASE_URL', 'LLM_MODEL', 'LLM_API_KEY', 'LLM_EFFORT', 'LLM_MAX_TOKENS',
         'EDITOR_LLM_BASE_URL', 'EDITOR_LLM_MODEL', 'EDITOR_LLM_API_KEY'
 $saved = @{}
@@ -80,10 +88,10 @@ foreach ($v in $vars) { $saved[$v] = [Environment]::GetEnvironmentVariable($v, '
 try {
     # 編集用の別指定がシェルに残っていると、そちらが選ばれて測りたいモデルにならない。
     foreach ($v in 'EDITOR_LLM_BASE_URL', 'EDITOR_LLM_MODEL', 'EDITOR_LLM_API_KEY', 'LLM_EFFORT') {
-        [Environment]::SetEnvironmentVariable($v, $null, 'Process')
+        Clear-ProcessVar $v
     }
     if ($Preset -eq 'grok') {
-        foreach ($v in $vars) { [Environment]::SetEnvironmentVariable($v, $null, 'Process') }
+        foreach ($v in $vars) { Clear-ProcessVar $v }
         Write-Host '[model] grok: repo の .env の設定と鍵を使います'
     }
     else {
@@ -101,7 +109,7 @@ try {
         $env:LLM_BASE_URL = $p.BaseUrl
         $env:LLM_MODEL = $p.Model
         $env:LLM_API_KEY = $key
-        if ($p.MaxTokens) { $env:LLM_MAX_TOKENS = $p.MaxTokens } else { [Environment]::SetEnvironmentVariable('LLM_MAX_TOKENS', $null, 'Process') }
+        if ($p.MaxTokens) { $env:LLM_MAX_TOKENS = $p.MaxTokens } else { Clear-ProcessVar 'LLM_MAX_TOKENS' }
         Write-Host ("[model] {0} / {1} (max_tokens={2})" -f $p.BaseUrl, $p.Model, $(if ($p.MaxTokens) { $p.MaxTokens } else { '.env の値' }))
     }
 
@@ -127,7 +135,7 @@ try {
     }
 }
 finally {
-    foreach ($v in $vars) { [Environment]::SetEnvironmentVariable($v, $saved[$v], 'Process') }
+    foreach ($v in $vars) { Restore-ProcessVar $v $saved[$v] }
     $key = $null
 }
 

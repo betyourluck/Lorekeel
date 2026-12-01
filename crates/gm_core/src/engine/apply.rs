@@ -4,6 +4,23 @@ use super::*;
 use super::contest::stat_or_expr;
 use super::decision::{decision_has_options, pending_check};
 
+/// spec 39 (data_contract `Presence.on_arrival`): `to` へ移動したら、着いたときにその場に居る人物。
+///
+/// state の写しへ `{op: move, to}` だけのデルタを [`apply`] し、写しの `present_at` を返す — 到着時の
+/// トリガー (同行・登場・退場)・来訪者の破棄・配置を**本物の適用と同じ経路**で通す (`Location.present`
+/// を読むだけでは、到着時のトリガーで同行する人物を拾えない)。移動が却下されるなら None。
+/// 写しで閉じるので、正本・RNG・発火済み・ターンは動かない。
+pub fn present_on_arrival(
+    state: &GameState,
+    scenario: &Scenario,
+    to: &str,
+) -> Option<BTreeSet<crate::state::EntityId>> {
+    let mut trial = state.clone();
+    let delta = StateDelta::new("", vec![StateOp::Move { to: to.to_string() }]);
+    apply(&mut trial, scenario, &delta).ok()?;
+    Some(scenario.present_at(&trial))
+}
+
 /// `adjudicate` が `Accept` の時のみデルタを**原子的に**適用する。
 ///
 /// `Reject` の場合 `state` は一切変更されず、`Err(Verdict::Reject)` を返す。

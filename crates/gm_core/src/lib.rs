@@ -18,7 +18,7 @@ pub mod spine;
 pub mod state;
 
 pub use engine::{
-    adjudicate, apply, contest_round, decision_options, is_goal, percentile_degree,
+    adjudicate, apply, contest_round, decision_options, is_goal, percentile_degree, present_on_arrival,
     resolve_decision, ApplyOutcome, BuyOption, CheckOutcome, ContestEnd, ContestError,
     ContestRound, DecisionChoice, DecisionError, DecisionOptions, DecisionResolution,
     FiredTrigger, RollOutcome, StatRollOutcome, Verdict,

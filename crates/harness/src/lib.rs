@@ -2366,14 +2366,14 @@ locations:
         // 条件未達: 出口はあるが通れない — その事実を明示する (誤 move の抑制)。
         let sb = prompt::state_brief(&s, &sc);
         assert!(
-            sb.contains("いま移動できる") && !sb.contains("いま移動できる: corridor"),
+            sb.contains("いま移動できる") && !sb.contains("  - corridor"),
             "未達の出口は通れる先として出さない: {sb}"
         );
 
         // gate 成立: 通れる先が固有名で現れる (回避学習を現在形の事実で上書き)。
         s.flags.insert("door_unlocked".into(), true);
         let sb = prompt::state_brief(&s, &sc);
-        assert!(sb.contains("いま移動できる: corridor"), "通れる出口が固有名で出る: {sb}");
+        assert!(sb.contains("  - corridor: "), "通れる出口が固有名で出る (spec 39 の行き先ごとの行): {sb}");
 
         let g = prompt::GM_SYSTEM;
         assert!(
@@ -2511,6 +2511,61 @@ locations:
             g.contains("説明文") && (g.contains("登場させ") || g.contains("居ない")),
             "説明文より一覧が真実・一覧外のキャラを出すなを刷り込む"
         );
+    }
+
+    /// 【行き先の顔ぶれ (spec 39)】移動を語るターンの GM に、通れる行き先ごとに「着いたときその場に居る
+    /// 人物」と「いま居て、ついて来ない人物」を固有名で見せる。spec 35 E-2 (grok-4.7) で、到着時の
+    /// トリガーで同行する人物を GM が「残してきた」と書いた (行き先の顔ぶれを知る経路が無かった)。
+    /// トリガーで同行する人物は「ついて来ない」に**出ない**。通れない出口は出さない。
+    #[test]
+    fn state_brief_shows_who_is_there_on_arrival_per_exit() {
+        let yaml = r#"
+title: t
+start: square
+allowed_flags: [met, vault_open]
+goal: { kind: always }
+characters:
+  guide: { name: 案内人 }
+  owner: { name: 店主 }
+locations:
+  square:
+    description: 広場
+    present: [guide]
+    exits: [{ to: shop }, { to: lab }, { to: vault, gate: { kind: flag_is, key: vault_open, value: true } }]
+  shop: { description: 店, present: [owner], exits: [{ to: square }] }
+  lab: { description: 研究室, exits: [{ to: square }] }
+  vault: { description: 金庫, exits: [] }
+triggers:
+  - id: guide_follows_to_shop
+    when: { kind: all, of: [{ kind: flag_is, key: met, value: true }, { kind: location_is, at: shop }] }
+    effects: [ { op: set_presence, entity: guide, present: true, volatile: true } ]
+    repeatable: true
+"#;
+        let sc = Scenario::from_yaml(yaml).unwrap();
+        let mut s = sc.initial_state(1);
+        let sb = prompt::state_brief(&s, &sc);
+        assert!(sb.contains("行き先ごとに、着いたときその場に居る人物"), "見出し: {sb}");
+        assert!(sb.contains("\n  - shop: 店主 (owner) / ついて来ない: 案内人 (guide)"), "{sb}");
+        assert!(sb.contains("\n  - lab: 誰もいない (主人公のみ) / ついて来ない: 案内人 (guide)"), "{sb}");
+        assert!(!sb.contains("  - vault"), "通れない出口は出さない: {sb}");
+
+        // 出会った後は、店へは案内人もついて来る (到着時のトリガー) — 「ついて来ない」に出さない。
+        s.flags.insert("met".into(), true);
+        let sb = prompt::state_brief(&s, &sc);
+        assert!(sb.contains("\n  - shop: 案内人 (guide), 店主 (owner)\n"), "{sb}");
+        assert!(sb.contains("\n  - lab: 誰もいない (主人公のみ) / ついて来ない: 案内人 (guide)"), "{sb}");
+    }
+
+    /// 【GM_SYSTEM の規律の向け直し (spec 39)】「移動先に誰が居るかは移動後の『この場にいる』一覧だけが
+    /// 決める」は、移動を語るターンにはまだ無い一覧を指していた。行き先ごとの一覧に向け直し、同行の素振りの
+    /// 禁止は「ついて来ない」に挙がった人物に絞る (#49 の規律は残す)。行き先の顔ぶれは着く前に語らない。
+    #[test]
+    fn gm_system_points_move_narration_at_the_arrival_list() {
+        let g = prompt::GM_SYSTEM;
+        assert!(g.contains("行き先ごとの一覧"), "移動先の顔ぶれは行き先ごとの一覧が決める");
+        assert!(g.contains("『ついて来ない』に挙がった"), "同行の素振りの禁止は『ついて来ない』の人物に");
+        assert!(g.contains("着く前に"), "行き先の顔ぶれを着く前に語らない");
+        assert!(!g.contains("移動後の『この場にいる』一覧だけが決める"), "移動を語るターンに無い一覧を指さない");
     }
 
     /// 【移動の置き去り接地 (#49)】GM 自身の移動語り (「一緒に歩き出す」等の同行の素振り) が

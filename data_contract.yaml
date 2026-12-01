@@ -339,6 +339,7 @@ GmTurn:                             # 経緯 = docs/ledger/data_contract_history
   messages:   "毎ターン state から新規に組む = [system (GM_SYSTEM + scenario_brief。開発者モードなら DEV_META を先頭、多人数なら party_note を末尾), system (synopsis_note。空なら出さない), user (state_brief + 既成事実 + moved_note + 経緯 + 直前の判定 + 想起された伏線 + 直前 K ターンの語り + プレイヤーの行動)]。state が唯一の真実なので履歴に古い状態を溜めない"
   feedback:   "却下時は提案 (StateDelta の JSON) を assistant 発話、prompt::rejection_feedback (lang で localize した理由 + 修正指示) を user 発話として積む (self_repair の核)。パース失敗時は raw を assistant、理由を先頭に立てた再提出の指示を user に積む"
   prompt:     "scenario_brief は gate を平易な日本語にして提示する (再生成回数を下げる補助。最終裁定は正本)"
+  arrival_brief: "state_brief の出口の行 (spec 39) = 見出し「- いま移動できる (move op を出せば必ず受理される。行き先ごとに、着いたときその場に居る人物):」の下に通れる行き先 1 つにつき 1 行「  - {to}: {着くと居る} / ついて来ない: {いま居て着くと居ない}」。着くと居るは Presence.on_arrival、名前は「この場にいる」と同じ `名前 (id)`、誰もいなければ「誰もいない (主人公のみ)」、ついて来ないが空なら「 / ついて来ない:」ごと省く。通れる出口が無い・出口の無い場所の表示は従来どおり。GM_SYSTEM の presence 規律: 移動先に誰が居るかは「いま移動できる」の行き先ごとの一覧が決める (移動を語るターンはそれに沿って到着先を描く) / 「ついて来ない」に挙がった人物の同行の素振りを書かない (#49) / 行き先の顔ぶれは GM だけの知識で、着く前に離れた場所の様子として語らない。到着時のビートの本文は見せない (#27 の二度出し)。次のターンの moved_note は二重の守りとして残す"
   recall_inject: "recalled_lore (前ターンに発火した伏線) を recalled_lore_note で「いま思い出された記憶」として注入し、ナレーターが語りに織り込む。状態変更でない旨を明示し ops に書かせない。呼び出し側が pending_lore として 1 ターン持ち越す。入れ替えるのは受理されたターンだけ — 却下 (全試行の失敗) と LLM の失敗では伏線と直前の判定結果 (pending_checks) を次の試みにそのまま渡す (#119)。app も CLI も run_turn には借用で渡す"
   boundary:   "harness は messages の構築と裁定の結線だけ。実 LLM の結線 (LlmClient::propose) はネットワーク経路でテスト外 (実クラウド通しプレイで検証)"
 
@@ -377,6 +378,7 @@ Presence:                           # 経緯 = docs/ledger/data_contract_history
   control:     "登場 / 退場は authored 効果の set_presence / move_character のみ。LLM 提案は PresenceSetNotAllowed で却下"
   carry:       "transition は present_overrides の永続分 (同行者) だけ持ち越す。未注入キャラへの force-present は present_at の retain でそのモジュールでは黙って落ち、override は state に残り次のモジュールで現れる"
   death:       "ResolveVote の死亡投影は永続で書く (揮発だと場所を変えた瞬間に処刑された者が蘇る)"
+  on_arrival:  "gm_core::present_on_arrival(state, scenario, to) -> Option<BTreeSet<EntityId>> (spec 39) = state の写しへ {op: move, to} だけのデルタを apply し、写しの present_at を返す。到着時のトリガー (set_presence / move_character / 連鎖)・来訪者の破棄・配置・`*` を本物の適用と同じ経路で通す (Location.present を読むだけではトリガーでの同行を拾えない)。移動が却下されるなら None。正本・RNG・fired・turn は動かない (写しで閉じる)"
 
 # --- 反応機構: 禁忌(Phase B) と トリガー(Phase C) は双対 ---------------------
 # 両者とも「delta 適用後に Gate を評価する」同じ機構を使う。Phase B が機構を作り、
