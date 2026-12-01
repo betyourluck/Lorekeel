@@ -238,3 +238,17 @@ text: |
 - **数**: workspace 538（harness 233・play の bin 10）/ app backend 99 / frontend 270。
 - **接地の限界**: 実 LLM では回していない。scene の印・hint の新しい文言がモデルの語り直しと視点の漏れをどれだけ減らすかは、
   ユーザーのパッケージの場面の断片に `mode: scene` を足してから「測り方」の手順で測る。
+
+## ユーザーのパッケージへの適用（2026-12-02）
+
+- ユーザーの決定で 64 断片に `mode: scene` を足した（`text:` の直前に 1 行。原稿の `D:\語り部` と、アプリが遊ぶ
+  `%APPDATA%\jp.lorekeel.app\packages` の写し、計 124 ファイル）。repo の `packages/` には該当なし。
+- 分け方: 主人公の居ない場面（「その頃、…では」「裏側であったエピソード」・他の人物の内心の独白）と、作者の文章のまま読ませる
+  主人公の側の場面・回想 → `scene`。GM に明かし方を任せる背景・手がかり・知識（`friday_lemmon`・`01_claris`・`predatory_circle`・
+  無人島の道具と知識）→ `hint` のまま。`station_of_sand_girl(_en)` の `book_of_sand` / `circular_time` は「サヨだけが知っている」
+  秘密を含み、「測り方」で `hint` の題材なので `hint` のまま。
+- 「測り方」2 の台本はこれで揃った（`ui_and_ruka` は 01〜03 が `scene`、`station_of_sand_girl_en` は `hint` のまま）。
+- 確かめ方: エンジンの `load_lore` で両方の置き場の memoria を全部読み直し、`scene` 124・`hint` 47・読めないもの 0。
+  `play lint` は memoria を読まないので使えない。旧版のアプリは `MemoryFragment` が未知キーを拒まないので、`mode` を無視して従来どおり扱う。
+- 書庫から取った写し（`.lorekeel_source.json` のある `sun_girl_ntr`・`yuminaristars`・`neon_sea`・`cage_of_memories`）は、
+  次の更新で「ローカルで編集されています」の確認が出る（spec 17）。書庫の配布物を作り直すまで、更新を通すと `mode` は消える。
