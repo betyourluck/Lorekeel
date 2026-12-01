@@ -88,8 +88,7 @@ mod tests {
     /// 壊れた file は None (黙って復元しない)。
     #[test]
     fn write_atomic_roundtrips_and_rejects_garbage() {
-        let dir = std::env::temp_dir().join(format!("kataribe_settings_test_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_support::unique_temp_dir("settings");
         let path = dir.join("settings.json");
         let text = r#"{"kataribe.theme":"light"}"#;
         write_atomic(&path, text).expect("write");

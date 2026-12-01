@@ -667,7 +667,7 @@ Phase E の目的は、D2 / D3 / D7 で「Phase E で見て決める」と先送
 
 ### 道具の直し (本走の前に)
 
-- **grok のプリセットは作った日から一度も動いていなかった** (failures #121): run.ps1 が `[Environment]::SetEnvironmentVariable(…, $null)`
+- **grok のプリセットは作った日から一度も動いていなかった** (failures #122): run.ps1 が `[Environment]::SetEnvironmentVariable(…, $null)`
   で消した `LLM_*` が、PowerShell 7.7 では子プロセスに**空文字で**渡り、CLI の dotenv が `.env` の鍵で上書きしなかった
   (3 本とも 1 ターン目の前に「鍵が未設定」。課金なし)。`Remove-Item Env:` で消す形に直した (spec 38 の計測スクリプトも同じ書き方だった)。
   E-1 は CLI を直接起動していたので、この経路を通ったのは今回が初めて。

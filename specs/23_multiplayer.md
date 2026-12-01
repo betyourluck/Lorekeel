@@ -228,8 +228,10 @@ join）。package_match の警告経路は fallback（サーバ不達時の手�
 **✅実装完了（2026-07-23）**。サーバ側は outcast Spec 30（Done）、クライアント側は:
 
 - `app/src-tauri/src/relay.rs`（Tauri 非依存の純関数部）: `zip_package_folder`
-  （**Wrapped + 相対パス辞書順 + zip crate 既定の固定タイムスタンプ = 同じ内容なら
-  同じバイト列**。これが sha256 キャッシュ鍵の安定性＝「翌週の同卓は再 DL なし」の前提）/
+  （**Wrapped + 相対パス辞書順 + 1980-01-01 に明示で固定したタイムスタンプ = 同じ内容なら
+  同じバイト列**。これが sha256 キャッシュ鍵の安定性＝「翌週の同卓は再 DL なし」の前提。
+  zip 2 の既定の時刻は現在時刻で、2026-12-01 まで既定に任せていたので鍵は固めるたびに変わっていた
+  = failures #121）/
   `valid_room_code`（英数 22 桁）/ `valid_sha256`（**遠隔由来の値をキャッシュのパス成分に
   するのでここで止める**）/ 拒否拡張子の先回り検査（denylist の定義は `site.rs` と共有）。
 - command 3 つ: `relay_upload_package`（ホスト・卓を開いた直後）/ `relay_fetch_package`

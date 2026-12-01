@@ -32,6 +32,9 @@ mod session;
 mod usage;
 mod views;
 
+#[cfg(test)]
+mod test_support;
+
 use std::path::{Component, Path, PathBuf};
 
 use gm_core::Lang;

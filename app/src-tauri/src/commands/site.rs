@@ -736,13 +736,7 @@ mod tests {
         let base = std::env::var("LOREKEEL_SITE_TEST_URL")
             .unwrap_or_else(|_| "http://localhost:4000".to_string());
         let id = std::env::var("LOREKEEL_SITE_TEST_ID").expect("LOREKEEL_SITE_TEST_ID を設定");
-        let data_dir = std::env::temp_dir().join(format!(
-            "kataribe_site_e2e_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let data_dir = crate::test_support::unique_temp_dir("site_e2e");
         let installed = super::install_from_site(&base, &id, None, &data_dir)
             .await
             .expect("DL→検証→展開→manifest 読みが通る");

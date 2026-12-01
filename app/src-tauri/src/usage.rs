@@ -289,9 +289,8 @@ mod tests {
     #[test]
     fn usage_state_aggregates_by_role_appends_jsonl_and_resets_per_session() {
         use super::{image_gen, ImageLedger, LlmLedger, UsageEvent};
-        let dir = std::env::temp_dir().join(format!("lorekeel_usage_{}", std::process::id()));
+        let dir = crate::test_support::unique_temp_dir("usage");
         let path = dir.join("logs").join("usage.jsonl");
-        let _ = std::fs::remove_dir_all(&dir);
         let st = super::UsageState::default();
         st.set_log_path(path.clone());
         let sink = st.sink();

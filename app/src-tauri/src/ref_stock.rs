@@ -281,9 +281,7 @@ mod tests {
     use super::*;
 
     fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("kataribe_refstock_{}_{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        d
+        crate::test_support::unique_temp_dir(&format!("refstock_{tag}"))
     }
     /// spec 37 追補: パスから読む経路は中身で判定し、拡張子と大きさの嘘を信じない。
     #[test]

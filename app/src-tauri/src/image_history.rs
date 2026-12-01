@@ -169,16 +169,7 @@ mod tests {
     use super::*;
 
     fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!(
-            "kataribe_image_history_{tag}_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        let _ = std::fs::remove_dir_all(&d);
-        d
+        crate::test_support::unique_temp_dir(&format!("image_history_{tag}"))
     }
 
     /// 【名前】`{stem}_{ms}.{ext}` で ext は mime から。解析は同じ stem・画像拡張子・数字の ms

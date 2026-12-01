@@ -409,10 +409,7 @@ mod tests {
     use std::sync::Mutex;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "lorekeel_buildjob_{name}_{}",
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
+        let dir = crate::test_support::unique_temp_dir(&format!("buildjob_{name}"));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

@@ -674,9 +674,8 @@ mod tests {
     fn consistency_jsonl_appends_one_line_without_the_narration() {
         use super::append_consistency_line;
 
-        let dir = std::env::temp_dir().join(format!("lorekeel_consistency_{}", std::process::id()));
+        let dir = crate::test_support::unique_temp_dir("consistency");
         let path = dir.join("logs").join("consistency.jsonl");
-        let _ = std::fs::remove_dir_all(&dir);
 
         let report = harness::ConsistencyReport {
             findings: vec![

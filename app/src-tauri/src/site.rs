@@ -215,13 +215,7 @@ mod tests {
 
     /// (エントリ名, 中身) のリストから一時 zip を作る (outcast zip_check テストと同型)。
     fn make_zip(entries: &[(&str, &str)]) -> PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "kataribe_site_test_{}.zip",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let path = crate::test_support::unique_temp_dir("site_zip").with_extension("zip");
         let mut writer = ZipWriter::new(File::create(&path).unwrap());
         let opts = SimpleFileOptions::default();
         for (name, body) in entries {
@@ -237,13 +231,7 @@ mod tests {
     }
 
     fn temp_dest() -> PathBuf {
-        let d = std::env::temp_dir().join(format!(
-            "kataribe_site_dest_{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let d = crate::test_support::unique_temp_dir("site_dest");
         std::fs::create_dir_all(&d).unwrap();
         d
     }

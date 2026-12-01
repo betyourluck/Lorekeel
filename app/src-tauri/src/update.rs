@@ -223,8 +223,7 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("kataribe_update_test_{name}_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::test_support::unique_temp_dir(&format!("update_{name}"));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -373,8 +372,7 @@ mod tests {
     /// 取得物が一斉に「編集されています」に化けない)。
     #[test]
     fn legacy_source_meta_is_still_recognized() {
-        let dir = std::env::temp_dir().join("lorekeel_legacy_meta");
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = temp_dir("legacy_meta");
         std::fs::create_dir_all(dir.join("scenarios")).unwrap();
         std::fs::write(dir.join("package.yaml"), "title: t
 ").unwrap();
