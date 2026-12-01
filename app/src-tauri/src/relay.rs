@@ -58,9 +58,11 @@ pub fn relay_url(base: &str, room_code: &str) -> Result<String, String> {
 /// パッケージフォルダを **フォルダ包み形 (Wrapped)** の zip に固め、書けたバイト数を返す。
 ///
 /// 受領側 (`site::extract_package_zip_to`) が Wrapped しか受理しないので、ここも
-/// トップフォルダ 1 枚で包む。**エントリは相対パスの辞書順・タイムスタンプは zip crate の
-/// 既定 (1980-01-01 固定)** ＝ 内容が同じなら**バイト列も同じ**になる。これが
+/// トップフォルダ 1 枚で包む。**エントリは相対パスの辞書順・タイムスタンプは 1980-01-01 に
+/// 明示で固定** ＝ 内容が同じなら**バイト列も同じ**になる。これが
 /// 「同一版の再 join・翌週の同卓は再 DL なし」(sha256 キーのキャッシュ) の前提。
+/// zip 2 の既定の時刻は**現在時刻** (`time` 機能が既定で入る) なので、既定に任せると
+/// 固めるたびに sha256 が変わる (failures #121)。
 pub fn zip_package_folder(pkg_dir: &Path, out_zip: &Path) -> Result<u64, String> {
     match build_zip(pkg_dir, out_zip) {
         Ok(size) => Ok(size),
@@ -99,7 +101,7 @@ fn build_zip(pkg_dir: &Path, out_zip: &Path) -> Result<u64, String> {
 
     let file = File::create(out_zip).map_err(|e| format!("一時 zip を作成できません: {e}"))?;
     let mut zw = ZipWriter::new(BufWriter::new(file));
-    let opts = SimpleFileOptions::default();
+    let opts = SimpleFileOptions::default().last_modified_time(zip::DateTime::default());
     let mut total: u64 = 0;
     for (rel, path) in &files {
         let mut src = File::open(path).map_err(|e| format!("ファイルを開けません ({rel}): {e}"))?;
@@ -211,6 +213,11 @@ mod tests {
     /// 【中核】固めた zip は Wrapped で、**受領側の展開器がそのまま受理する**
     /// (ホストが固める → ゲストが展開する の結合の表明)。加えて同じ内容なら
     /// **バイト列が同一** = sha256 キャッシュが翌週も効く。
+    ///
+    /// 2 回続けて固めて比べるだけでは「翌週」を見ていない — 時刻が入っていても、
+    /// 2 秒刻みの DOS 時刻の境目をまたがない限り一致してしまう (failures #121: zip 2 の
+    /// 既定の時刻は現在時刻で、このテストは境目をまたいだときだけ落ちていた)。
+    /// なので各エントリの時刻が固定値であることを直接表明する。
     #[test]
     fn zip_is_wrapped_deterministic_and_extractable() {
         let root = temp_dir("zip");
@@ -225,6 +232,16 @@ mod tests {
             std::fs::read(&b).unwrap(),
             "同じ内容なら同じバイト列 (キャッシュ鍵が安定する)"
         );
+        let mut archive = zip::ZipArchive::new(File::open(&a).unwrap()).unwrap();
+        for i in 0..archive.len() {
+            let entry = archive.by_index(i).unwrap();
+            assert_eq!(
+                entry.last_modified(),
+                Some(zip::DateTime::default()),
+                "時刻は 1980-01-01 に固定 (現在時刻が入ると固めるたびに sha256 が変わる): {}",
+                entry.name()
+            );
+        }
 
         // 受領側 (ゲスト) の展開器を実際に通す。
         let dest = root.join("cache/deadbeef");
