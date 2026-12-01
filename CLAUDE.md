@@ -76,6 +76,7 @@ cargo run -p harness --bin play -- spec-vocab / spec-assemble           # 作者
 - 🟡 一貫性検査 spec 32（Jev・開発者モードのみ・観測だけ）— 残 = 新しい問いでのベースライン
 - ✅ 移動を語るターンに行き先の顔ぶれを見せる spec 39（`present_on_arrival`・出口の行に「着くと居る / ついて来ない」）
 - 🟡 語りの言語 spec 40（package.yaml / シナリオの `language: ja|en`、無宣言なら UI の言語。1 本目の system の末尾に 1 節・あらすじとエピローグにも）— 残 = Phase C 実測
+- 🟡 想起された伏線の役割 spec 41（memoria の `mode: hint | scene`・見せた場面は語り直させず、背景は引用せずに織り込む）— 残 = 実 LLM の測り直し
 - ⬜ 語りを会話履歴へ spec 33 は保留（キャッシュ目的では畳んだ）/ Jev による語りの剪定は見送り（failures #106）
 - ✅ 開発者モードのメタ質問 `<meta: …>`
 - ✅ CLI `play`（`--package` は単発・campaign 両方、`--save` / `--resume`、`edit`、`build`、`lint`、`--observe`）
@@ -107,7 +108,7 @@ cargo run -p harness --bin play -- spec-vocab / spec-assemble           # 作者
 
 ## テスト数
 
-- 2026-12-02: workspace **542**（gm_core 185 + harness 237 + play の bin 9 + 統合 2 + llm_client 109、live 8 本は ignored）/ app backend **97**（ignored 13）/ frontend **267**（unit + mount）。
+- 2026-12-02: workspace **548**（gm_core 185 + harness 242 + play の bin 10 + 統合 2 + llm_client 109、live 8 本は ignored）/ app backend **99**（ignored 13）/ frontend **270**（unit + mount）。
 - 数える手順は 3 本: `cargo test --workspace` / `cd app/src-tauri && cargo test` / `cd app && npm test`。**frontend は `npm run build`（vue-tsc）も走らせる** — vitest は型検査をしない（2026-09-21 に vitest 緑のまま vue-tsc が落ちていた）。
 - テストを足した回はここを書き換える（足した回に数を直さないのが前科のある穴）。これまでの内訳の推移は `docs/ledger/status.md` の「合計」の行。
 

@@ -214,10 +214,13 @@ pub(crate) struct StatRollView {
     pub(crate) amount: i64,
 }
 
-/// 発火した反応ビート + recall された伏線 (語りに織り込む素材)。
+/// 発火した反応ビート + recall された伏線。伏線は役割 (spec 41、memoria の `mode`) で 2 つに分けて運ぶ。
 #[derive(Serialize)]
 pub(crate) struct BeatView {
     pub(crate) narration: String,
+    /// プレイヤーに見せる場面 (`mode: scene`)。会話ログはビートと同じく展開して出す。
+    pub(crate) scenes: Vec<String>,
+    /// GM にだけ渡す背景 (`mode: hint`。次のターンに GM が織り込む)。会話ログは ◈ に畳む。
     pub(crate) recalled: Vec<String>,
     /// 発火時のイベント CG の**アセット ID** (解決は各クライアントが `resolve_asset_path`)。無ければ None。
     pub(crate) image: Option<String>,
@@ -621,6 +624,27 @@ pub(crate) fn normalize(s: &str) -> String {
     s.replace("\\n", "\n")
 }
 
+/// 発火ビート 1 件の view (ターン・決断・対決の 3 経路で共有)。伏線は役割で振り分ける (spec 41):
+/// 場面 (`mode: scene`) は `scenes`、GM にだけ渡す背景 (`mode: hint`) は `recalled`。
+pub(crate) fn beat_view(b: &FiredBeat) -> BeatView {
+    BeatView {
+        narration: normalize(&b.narration),
+        scenes: b.scenes().iter().map(|t| normalize(t)).collect(),
+        recalled: b.hints().iter().map(|f| normalize(&f.text)).collect(),
+        // spec 23 Phase A: アセット ID をそのまま運ぶ (解決は各クライアント)。
+        image: b.image.clone(),
+        image_mode: b.image_mode.map(|m| match m {
+            gm_core::ImageMode::Background => "background".to_string(),
+            gm_core::ImageMode::Overlay => "overlay".to_string(),
+        }),
+        image_hold: b.image_hold.map(|h| match h {
+            ImageHold::Show => "show".to_string(),
+            ImageHold::Hide => "hide".to_string(),
+        }),
+        sound: b.sound.clone(),
+    }
+}
+
 /// `viewer` = この view を見るプレイヤーの操作 entity (spec 23 Phase B で宛先別化)。
 /// 単騎は常に主人公。多人数では participants の peer_id→entity_id で解決し、
 /// **secret 属性は viewer 本人の分だけ通す** (spec 06 の「本人」を引数化しただけ —
@@ -777,6 +801,50 @@ pub(crate) fn state_view(
 
 #[cfg(test)]
 mod tests {
+    /// 【spec 41 伏線の振り分け】プレイヤーに見せる場面 (`mode: scene`) は `scenes` で運び (会話ログで
+    /// 展開して出す)、GM にだけ渡す背景 (`mode: hint`) は従来の `recalled` (◈ に畳む)。
+    /// 旧形は全部を `recalled` に入れていたので、見せたい場面も畳まれ、GM には「織り込め」と渡っていた。
+    #[test]
+    fn beat_view_splits_scenes_from_hints() {
+        use super::*;
+        use harness::{LoreMode, MemoryFragment};
+        let frag = |text: &str, mode| MemoryFragment { id: "x".into(), tags: vec![], text: text.into(), mode };
+        let b = FiredBeat {
+            id: "ruka_astro".into(),
+            narration: "るか「…」".into(),
+            recalled: vec![frag("——昔から、そうだった。\\n今日、ありがと", LoreMode::Scene), frag("背景", LoreMode::Hint)],
+            image: None,
+            image_mode: None,
+            image_hold: Some(gm_core::ImageHold::Show),
+            sound: Some("se.ogg".into()),
+        };
+        let v = beat_view(&b);
+        assert_eq!(v.narration, "るか「…」");
+        assert_eq!(v.scenes, vec!["——昔から、そうだった。\n今日、ありがと".to_string()], "場面は scenes (literal \\n は改行へ)");
+        assert_eq!(v.recalled, vec!["背景".to_string()], "背景だけが recalled");
+        assert_eq!(v.image_hold.as_deref(), Some("show"));
+        assert_eq!(v.sound.as_deref(), Some("se.ogg"));
+    }
+
+    /// 【spec 41 経路】ターン・決断・対決のどの経路でも、次のターンの `pending_lore` (GM への「織り込め」)
+    /// に積むのは hint だけで、scene は継続文脈と経緯ログへ回す。GameSession はテストで組めないので形の表明。
+    #[test]
+    fn fired_lore_is_routed_by_mode_on_every_path() {
+        for (name, src) in [
+            ("play.rs", include_str!("commands/play.rs")),
+            ("dice.rs", include_str!("commands/dice.rs")),
+        ] {
+            let body = &src[..src.find("#[cfg(test)]").unwrap_or(src.len())];
+            assert!(
+                !body.contains("b.recalled.clone()") && !body.contains("flat_map(|b| b.recalled)"),
+                "{name}: 伏線を役割を見ずに pending_lore へ積んでいる"
+            );
+            assert!(body.contains("hint_fragments(&resolved)"), "{name}: hint だけを pending_lore へ");
+            assert!(body.contains("scene_texts(&resolved)"), "{name}: scene を見せた側の経路へ");
+            assert!(!body.contains("BeatView {"), "{name}: BeatView は beat_view で組む (振り分けを 1 か所に)");
+        }
+    }
+
     /// 【持続 CG の畳み込み (2026-07-28)】`image_hold: show` で立ち `hide` で消える。
     ///
     /// - **多重 show は差し替え** (後勝ち) — 前の CG は自動的に降りる。CG は背景の上書きなので

@@ -5,10 +5,14 @@
 
 - 標準出力: フォルダ (= モデル) ごと・パッケージごとの表 (指標の定義は specs/35 の Phase E の節)
 - 各フォルダに <package>.read.txt: jsonl と CLI の標準出力をターンごとに並べたもの (③⑤⑥と副は手で読む)
+- 伏線の写し (spec 41): 発火ターンに出た伏線 (`│` = 見せた場面 / `┊` = GM にだけ渡す背景) を、次のターンの
+  語りがどれだけ写したか。文字 4-gram の一致率を、発火ターン自身の語り (GM がまだ伏線を見ていない) を
+  対照にした上積みで出す (標準出力とそれぞれの読み物)
 
 本文を外へ送る処理は無い (読むのはローカルのファイルだけ)。
 """
 import json
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -141,6 +145,56 @@ def turn_blocks(text):
     return text.split("\n> ")[1:]
 
 
+# --- 伏線の写し (spec 41) ---------------------------------------------------------
+# CLI は発火ビートを `  ✦ `、想起した伏線を `    │ ` (見せた場面) / `    ┊ ` (GM にだけ渡す背景) で出す。
+# 語りは行頭が空白でない行 (地の文と台詞)。言い換えの要約は文字の一致に出ないので、手で読む欄は残す。
+LORE_MARKS = {"│": "場面", "┊": "背景"}
+COPY_N = 4
+
+
+def split_block(block):
+    """ターンの塊を (語り, {"場面": 本文, "背景": 本文}) に割る。1 行目は行動文。"""
+    narr, lore = [], {k: [] for k in LORE_MARKS.values()}
+    for ln in block.splitlines()[1:]:
+        mark = ln[4:5] if ln.startswith("    ") else ""
+        if mark in LORE_MARKS:
+            lore[LORE_MARKS[mark]].append(ln[5:])
+        elif not ln.startswith("  "):
+            narr.append(ln)
+    return "\n".join(narr), {k: "\n".join(v) for k, v in lore.items()}
+
+
+def ngrams(text, n=COPY_N):
+    t = re.sub(r"\s+", "", text).lower()
+    return {t[i:i + n] for i in range(len(t) - n + 1)}
+
+
+def copy_share(narration, source):
+    """語りの n-gram のうち、伏線にも現れる割合 (語りが空なら None)。"""
+    g = ngrams(narration)
+    return len(g & ngrams(source)) / len(g) if g else None
+
+
+def lore_copies(blocks):
+    """伏線が出たターンごとに (発火ターン番号, 種別, 対照, 次のターン) を返す。"""
+    out = []
+    parsed = [split_block(b) for b in blocks]
+    for i in range(len(parsed) - 1):
+        narr, lore = parsed[i]
+        for kind, src in lore.items():
+            if not src.strip():
+                continue
+            ctrl, nxt = copy_share(narr, src), copy_share(parsed[i + 1][0], src)
+            if ctrl is not None and nxt is not None:
+                out.append((i + 1, kind, ctrl, nxt))
+    return out
+
+
+def copy_line(c):
+    turn, kind, ctrl, nxt = c
+    return f"T{turn}→T{turn + 1} {kind} {ctrl:.1%}→{nxt:.1%} ({(nxt - ctrl) * 100:+.1f}pt)"
+
+
 def write_reading(folder, name, recs):
     out = folder / f"{name}.stdout.txt"
     script = folder / f"{name}.script.txt"
@@ -148,6 +202,7 @@ def write_reading(folder, name, recs):
         script = Path(__file__).parent / "scripts" / f"{name}.txt"
     actions = [l for l in script.read_text(encoding="utf-8").splitlines() if l.strip()]
     blocks = turn_blocks(out.read_text(encoding="utf-8")) if out.exists() else []
+    copies = {c[0] + 1: c for c in lore_copies(blocks)}  # 写した側 (次のターン) の番号で引く
     lines = [f"# {folder.name} / {name} — ③⑤⑥と副は手で分類する (specs/35 の Phase E の節)", ""]
     for i, r in enumerate(recs):
         props = [(p["form"], p.get("speakers"), p.get("ops")) for p in r["proposals"]]
@@ -170,6 +225,9 @@ def write_reading(folder, name, recs):
             ln = ln.rstrip()
             if ln and not ln.startswith("  [所在"):
                 lines.append("  | " + ln)
+        for t, c in copies.items():
+            if t == i + 1:
+                lines.append(f"  伏線の写し (spec 41): {copy_line(c)}")
         lines.append("  分類: ③[ ] ⑤[ ] ⑥[ ] 副[ ] メモ:")
         lines.append("")
     (folder / f"{name}.read.txt").write_text("\n".join(lines), encoding="utf-8")
@@ -189,6 +247,11 @@ def main(folders):
             every += recs
             print(line(j.stem, summarize(recs)))
             write_reading(folder, j.stem, recs)
+            out = folder / f"{j.stem}.stdout.txt"
+            if out.exists():
+                copies = lore_copies(turn_blocks(out.read_text(encoding="utf-8")))
+                if copies:
+                    print(f"{'':<28} 伏線の写し: " + " / ".join(copy_line(c) for c in copies))
         if len(runs) > 1:
             print(line("合計", summarize(every)))
         print(f"  (読み物: {folder}\\<package>.read.txt)")

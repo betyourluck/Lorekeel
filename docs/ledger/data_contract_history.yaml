@@ -10,6 +10,7 @@
 #               Multiplayer / ImageGeneration / UsageMeter / ConsistencyChecker
 #   2026-12-01 (2 回目): 残り 63 節のうち 41 節 (この下に 1 回目に続けて並ぶ)。そのまま残した
 #               22 節 (既に現行の契約だけ) はここに無い。
+#   2026-12-02: MemoryFragment (spec 41 で mode を足し text の意味を直した。原文は末尾)
 #
 # 2 回目の書き直しで原文が古くなっていた箇所はコードに合わせて直した (例: ItemAlreadyHeld の撤去・
 # presence の上書き 3 種・AUTHORED_ONLY_OPS 7 個・LlmConfig に既定のモデルが無いこと・アセット欄は ID)。
@@ -648,3 +649,8 @@ TtsBackendRoute:                    # spec 36 (2026-10-19 起草 → rev2・Phas
   voice_none: "`none` は Irodori の Voice Design (参照なし) の語彙。他の OpenAI 互換サーバー (OpenAI 本家の alloy 等) では 400 になりうるが、それは http {status, body_head} が本文ごと出すので沈黙にならない。**参照なしだと Irodori の 80 字チャンクごとに声の調子が変わりうる** (README 明記) — Kataribe 側で再分割しても参照が無い限り消えないので v1 は手を入れない (安定した声は voices/ の参照を話者 ID に入れる)"
   playback: "BackendSynth は設定の音量 (TtsSettings.volume) を audio.volume に当てる (ライブラリの OpenAI 互換経路では効かなかった = 実装で足した小さな差。高さは API に無いので不変)。試聴 test() は ensureSynth(WARMUP_TIMEOUT_SECS=600) で待ち、終わったら invalidate() して本番に持ち越さない"
   interrupt: "frontend の継ぎ目 Synth { speak(sentence, voice), stop(), isPlaying(), discardOnStop }。LibrarySynth (従来の VoiceEngineAdapter の包み) は discardOnStop = true (#72: 再生中に止めたアダプタは二度と喋らない)。BackendSynth は discardOnStop = false (持つ状態は再生中の Audio 1 つで stop() が畳む)。stop() は pause して**自分で reject** (ライブラリの stop が play の Promise を settle しない罠を自分では踏まない)。**進行中の invoke は止めない** (Tauri の command に cancel は無い) — 結果は世代で捨て再生しない。サーバーの直列待ち (Irodori MAX_CONCURRENT_SYNTHESIS=1) は**世代をまたぐ次ターンの出だしだけ**に出る (同じ鎖の中は元から 1 文ずつ直列)。v1 は許容し『合成中』を表示"
+
+MemoryFragment:                   # 不変の authored lore (memoria/*.yaml)
+  id:   "TriggerId 相当の recall 主キー (ファイル名)。exact 一致で最上位 hit。loader が充填"
+  tags: "[string] recall の別名キー。exact 一致で最上位 hit。本文と共に bigram cosine の対象"
+  text: "語りに注入する伏線/性格の本文。**可変世界状態は書かない** (型に state フィールドが無い)。cosine 検索対象"

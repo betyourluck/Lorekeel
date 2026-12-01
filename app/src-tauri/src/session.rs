@@ -20,11 +20,12 @@ impl GameSession {
         &self.last_display
     }
 
-    /// 直前の語りに決断・対決の結末を継ぎ足す (GM 向けと表示用の両方)。
-    pub(crate) fn extend_last_narration(&mut self, beats: &[String], checks: &[CheckOutcome]) {
-        harness::extend_last_narration(&mut self.recent_narrations, beats, checks);
+    /// 直前の語りに決断・対決の結末を継ぎ足す (GM 向けと表示用の両方)。`scenes` はプレイヤーに
+    /// 見せた伏線の場面 (spec 41、memoria の `mode: scene`)。
+    pub(crate) fn extend_last_narration(&mut self, beats: &[String], scenes: &[String], checks: &[CheckOutcome]) {
+        harness::extend_last_narration(&mut self.recent_narrations, beats, scenes, checks);
         let mut shown = vec![std::mem::take(&mut self.last_display)];
-        harness::extend_last_narration(&mut shown, beats, checks);
+        harness::extend_last_narration(&mut shown, beats, scenes, checks);
         self.last_display = shown.pop().unwrap_or_default();
     }
 }

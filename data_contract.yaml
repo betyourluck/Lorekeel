@@ -419,10 +419,11 @@ Memoria:                          # memoria_bridge: recall の抽象 (DeltaPropo
   load:     "load_lore(dir): memoria/*.yaml を MemoryFragment にする (ファイル名 = id、load_characters と同型)"
   boundary: "engine は Memoria に依存せず決定論のまま。gm_core は cue を不透明 String として運ぶだけ"
 
-MemoryFragment:                   # 不変の authored lore (memoria/*.yaml)
+MemoryFragment:                   # 不変の authored lore (memoria/*.yaml)。経緯 = docs/ledger/data_contract_history.yaml
   id:   "TriggerId 相当の recall 主キー (ファイル名)。exact 一致で最上位 hit。loader が充填"
   tags: "[string] recall の別名キー。exact 一致で最上位 hit。本文と共に bigram cosine の対象"
-  text: "語りに注入する伏線/性格の本文。**可変世界状態は書かない** (型に state フィールドが無い)。cosine 検索対象"
+  text: "伏線/性格の本文。**可変世界状態は書かない** (型に state フィールドが無い)。cosine 検索対象。役割は mode が決める"
+  mode: "LoreMode = hint (既定・省略) | scene。未知の値は読み込みで落ちる。1 つの本文に「プレイヤーに見せた」と「GM が語れ」の 2 役を持たせない (spec 41)。hint = GM にだけ渡す背景: 発火ターンの次の 1 受理ターンだけ pending_lore → recalled_lore_note (織り込め・引用しない・主人公が知り得ない中身を主人公の側で語らない)、app は ◈ に畳む、CLI は `┊`。scene = プレイヤーに読ませる場面: 発火時にそのまま表示 (app BeatView.scenes を展開・CLI は `│`)、GM へは carryover_narration の「表示済み・語り直すな・主人公は居合わせなかった中身を知らない」の印つきで継続文脈 (直前 K ターン) に入り、chronicle の summary に「／場面: 冒頭 1 行」。scene は recalled_lore_note に入らない (誤って渡されても落とす)"
 
 FiredBeat:                        # 発火ビート + recall 解決 (FiredTrigger の harness 拡張)。経緯 = docs/ledger/data_contract_history.yaml
   id: TriggerId

@@ -181,6 +181,9 @@ export interface StatRollView {
 
 export interface BeatView {
   narration: string;
+  /** プレイヤーに見せる場面 (memoria の `mode: scene`、spec 41)。ログはビートと同じく展開して出す。 */
+  scenes: string[];
+  /** GM にだけ渡す背景 (memoria の `mode: hint`)。次ターンに GM が織り込むのでログは ◈ に畳む。 */
   recalled: string[];
   /** 発火時のイベント CG のアセット ID (store が resolve_asset_path で URL 化)。無ければ null。 */
   image: string | null;
@@ -452,9 +455,10 @@ export type LogEntry =
   // 作者が YAML に書いた確定文 (GoalDef.narration の結末文など)。GM の即興と混ぜると
   // 「どこまでが作者の意図か」が読み手から見えなくなるので、色で分ける。
   | { kind: "authored"; text: string }
-  // narration は authored な物語ビート (常時表示)。recalled (memoria/伏線) は次ターンに GM が
-  // 語りへ織り込むので既定で畳む (expanded で展開)。
-  | { kind: "beat"; narration: string; recalled: string[]; expanded?: boolean }
+  // narration は authored な物語ビート (常時表示)。scenes (memoria の mode: scene、spec 41) は
+  // プレイヤーに読ませる場面なので展開して出す (spec 41 より前のログには無い = 省略可)。
+  // recalled (mode: hint の伏線) は次ターンに GM が語りへ織り込むので既定で畳む (expanded で展開)。
+  | { kind: "beat"; narration: string; scenes?: string[]; recalled: string[]; expanded?: boolean }
   // ダイス系 3 種は開帳演出 (spec 18 Phase A) を持つ: revealed = 開帳済みの件数。
   // 演出オフ/旧来動作では最初から全件 (= 配列長)。frontend 揮発 (リロードで自動開帳)。
   | { kind: "rolls"; rolls: RollView[]; revealed: number }

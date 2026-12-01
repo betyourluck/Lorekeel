@@ -41,6 +41,7 @@ import type {
   ContestView,
   ContestRoundView,
   StatRollView,
+  BeatView,
   SynopsisView,
   LogLineView,
   SlotView,
@@ -61,6 +62,16 @@ export function statRollLine(sr: StatRollView): string {
   const bonus = sr.bonus !== 0 ? (sr.bonus > 0 ? `+${sr.bonus}` : `${sr.bonus}`) : "";
   const amount = sr.amount >= 0 ? `+${sr.amount}` : `${sr.amount}`;
   return `${sr.entity} ${sr.key} ${amount} (${sr.count}d${sr.sides}${bonus}=${sr.rolls.join("+")})`;
+}
+
+/**
+ * 発火ビート 1 件の会話ログ行 (ターン・決断・対決の 3 経路で共有)。本文も場面も背景も無い
+ * 「効果のみ」の発火は null (裸の ✦ を出さない)。場面 (spec 41) は古いホストの view に無ければ空。
+ */
+export function beatLogEntry(b: BeatView): LogEntry | null {
+  const scenes = b.scenes ?? [];
+  if (!b.narration.trim() && !scenes.length && !b.recalled.length) return null;
+  return { kind: "beat", narration: b.narration, scenes, recalled: b.recalled, expanded: false };
 }
 
 // アセット ID → asset:// URL のキャッシュ (spec 23 Phase A: DTO は絶対パスでなく ID を運ぶ)。
@@ -2377,6 +2388,7 @@ ${body}`, t("rename.ok"), true);
             break;
           case "beat":
             if (e.narration.trim()) lines.push(`✦ ${e.narration}`);
+            for (const s of e.scenes ?? []) lines.push(`  │ ${s}`);
             for (const r of e.recalled) lines.push(`  ┊ ${r}`);
             break;
           case "rolls":
@@ -2754,9 +2766,8 @@ ${body}`, t("rename.ok"), true);
           pushTail({ kind: "statrolls", stat_rolls: r.stat_rolls, revealed: r.stat_rolls.length });
         }
         for (const b of r.beats) {
-          if (b.narration.trim() || b.recalled.length) {
-            pushTail({ kind: "beat", narration: b.narration, recalled: b.recalled, expanded: false });
-          }
+          const entry = beatLogEntry(b);
+          if (entry) pushTail(entry);
           if (isPush) this.pendingSe.push(assetUrl("audios", b.sound));
           else this.playSe(assetUrl("audios", b.sound));
         }
@@ -2805,9 +2816,8 @@ ${body}`, t("rename.ok"), true);
           tail({ kind: "statrolls", stat_rolls: r.stat_rolls, revealed: r.stat_rolls.length });
         }
         for (const b of r.beats) {
-          if (b.narration.trim() || b.recalled.length) {
-            tail({ kind: "beat", narration: b.narration, recalled: b.recalled, expanded: false });
-          }
+          const entry = beatLogEntry(b);
+          if (entry) tail(entry);
           if (reveal) this.pendingSe.push(assetUrl("audios", b.sound));
           else this.playSe(assetUrl("audios", b.sound));
         }
@@ -3022,11 +3032,10 @@ ${body}`, t("rename.ok"), true);
             });
           }
           for (const b of turn.beats) {
-            // narration も recalled も無い「効果のみ」の発火はログに出さない (裸の ✦ を防ぐ)。
+            // 本文も場面も背景も無い「効果のみ」の発火はログに出さない (裸の ✦ を防ぐ)。
             // CG は turn.beats から、SE は下で別途処理するのでログに積まなくても失われない。
-            if (b.narration.trim() || b.recalled.length) {
-              pushLog({ kind: "beat", narration: b.narration, recalled: b.recalled, expanded: false });
-            }
+            const entry = beatLogEntry(b);
+            if (entry) pushLog(entry);
             // 発火 SE (受理ターンのみ)。ビートは判定の帰結でありうる = 開帳前に鳴ると漏洩。
             if (revealing) this.pendingSe.push(assetUrl("audios", b.sound));
             else this.playSe(assetUrl("audios", b.sound));

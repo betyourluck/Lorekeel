@@ -6,7 +6,7 @@
 use gm_core::spine::Gate;
 use gm_core::{CheckOutcome, GameState, Lang, RejectReason, Scenario};
 
-use crate::memoria::MemoryFragment;
+use crate::memoria::{LoreMode, MemoryFragment};
 
 /// GM の役割定義。世界状態の変更は ops 経由のみ、という拘束を毎ターン刷り込む。
 ///
@@ -860,14 +860,26 @@ pub fn state_brief(state: &GameState, scenario: &Scenario) -> String {
 ///
 /// 伏線は**不変 lore** であり状態変更ではない — だから「思い出す様子を narration に織り込め、
 /// ops には書くな」と明示する (正本の境界を prompt 層でも守る)。空なら空文字 (注入しない)。
+///
+/// **渡すのは GM にだけ渡す背景 (`mode: hint`) だけ** (spec 41)。プレイヤーに見せた場面
+/// (`mode: scene`) は継続文脈 (`carryover_narration`) の側で「表示済み・語り直すな」と渡す —
+/// 見せた本文をここで「織り込め」と命じたのが、E-2 で全モデルが語り直した機序。誤って渡されても落とす。
+/// 背景の織り込みも、長い一節の引用・朗読と、主人公が知り得ない中身の地の文への持ち込みを禁じる
+/// (station T9 で Sayo が伏線をほぼ逐語で読み上げ、ui T10 でるかの内心が主人公の側で語られた)。
 pub fn recalled_lore_note(fragments: &[MemoryFragment]) -> String {
+    let fragments: Vec<&MemoryFragment> =
+        fragments.iter().filter(|f| f.mode == LoreMode::Hint).collect();
     if fragments.is_empty() {
         return String::new();
     }
     let mut s = String::from(
         "\n\n# いま思い出された記憶（語りに織り込むこと）\n\
-         直前の出来事をきっかけに、登場人物が次の記憶を想起しています。今回の narration に、\
-         自然に思い出す様子として織り込んでください。これは状態変更ではないので ops には書かないこと。\n",
+         直前の出来事をきっかけに、登場人物が次の記憶を想起しています（プレイヤーにはまだ語っていない背景です）。\
+         今回の narration に、自然に思い出す様子として織り込んでください。\
+         **長い一節をそのまま引用・朗読しないこと**（台詞にして読み上げるのも同じ）。一度に全部を明かさず、\
+         いまの場面に要る部分だけをほのめかし、想起した人物が知っていることだけをその人物の言葉で語ること。\
+         他人の内心や主人公の居ない場面など、主人公が知り得ない中身を主人公の側の地の文で語らないこと。\
+         これは状態変更ではないので ops には書かないこと。\n",
     );
     for f in fragments {
         // 改行は潰して 1 行の箇条書きにする (split_whitespace が前後空白も処理)。
@@ -1011,6 +1023,7 @@ pub fn history_note(history: &[crate::TurnLog], query: &HistoryQuery) -> String 
                 log.flags_set.join(" "),
                 log.items.join(" ")
             ),
+            mode: Default::default(),
         })
         .collect();
     let store = crate::memoria::LoreStore::new(fragments);
