@@ -137,13 +137,19 @@ mod tests {
     struct ScriptedProposer {
         scripted: Mutex<VecDeque<StateDelta>>,
         seen: Mutex<Vec<Vec<ChatMessage>>>,
+        policy: gm_core::SpeakerPolicy,
     }
     impl ScriptedProposer {
         fn new(deltas: Vec<StateDelta>) -> Self {
             Self {
                 scripted: Mutex::new(deltas.into()),
                 seen: Mutex::new(Vec::new()),
+                policy: gm_core::SpeakerPolicy::Strict,
             }
+        }
+        /// 登録モデルの「台詞の話者を緩く扱う」が ON の提案者 (spec 35 の逃げ道)。
+        fn lenient(deltas: Vec<StateDelta>) -> Self {
+            Self { policy: gm_core::SpeakerPolicy::Lenient, ..Self::new(deltas) }
         }
         fn call_count(&self) -> usize {
             self.seen.lock().unwrap().len()
@@ -166,6 +172,9 @@ mod tests {
                 .unwrap()
                 .pop_front()
                 .ok_or_else(|| HarnessError::NoProposal("台本が尽きた".into()))
+        }
+        fn speaker_policy(&self) -> gm_core::SpeakerPolicy {
+            self.policy
         }
     }
 
@@ -306,6 +315,79 @@ locations:
         let RetryCause::Rejected(reasons) = &retries[0] else { panic!("却下のはず: {retries:?}") };
         assert!(reasons.iter().any(|r| matches!(r, RejectReason::UnknownSpeaker { .. })), "{reasons:?}");
         assert!(reasons.iter().any(|r| matches!(r, RejectReason::ItemNotHere { .. })), "{reasons:?}");
+    }
+
+    /// 【spec 35 の逃げ道: 話者の方針】lenient の提案者 (登録モデルの「台詞の話者を緩く扱う」) では、
+    /// 引けない話者名 (`凛花さん`) の段を却下せず地の文 `凛花さん「…」` に降ろして 1 回目で受理し、
+    /// 理由を `demoted` に残す (計器と CLI が見せる)。strict (既定) は同じ提案を書き直させる。
+    #[tokio::test]
+    async fn lenient_proposer_demotes_unresolvable_speakers_instead_of_retrying() {
+        let sc = dialogue_scenario();
+        let bad = || spoken(&[("", "教室が静まる。"), ("凛花さん", "待って")]);
+        let mut s = sc.initial_state(1);
+        let p = ScriptedProposer::lenient(vec![bad()]);
+        let outcome =
+            run_turn(&p, &mut s, &sc, "x", 3, Lang::Ja, &[], &[], &[], &[], &[], &[], &[]).await.unwrap();
+        let TurnOutcome::Accepted { attempts, narration, segments, demoted, .. } = outcome else {
+            panic!("lenient なら受理されるべき")
+        };
+        assert_eq!(attempts, 1, "引けない話者名で書き直させない");
+        assert_eq!(narration, "教室が静まる。\n凛花さん「待って」");
+        assert!(segments.iter().all(|sg| sg.speaker.is_none()), "降ろした段は地の文: {segments:?}");
+        assert!(
+            matches!(&demoted[..], [RejectReason::UnknownSpeaker { label, .. }] if label == "凛花さん"),
+            "{demoted:?}"
+        );
+
+        let mut s = sc.initial_state(1);
+        let p = ScriptedProposer::new(vec![bad(), spoken(&[("rinka", "待って")])]);
+        let outcome =
+            run_turn(&p, &mut s, &sc, "x", 3, Lang::Ja, &[], &[], &[], &[], &[], &[], &[]).await.unwrap();
+        let TurnOutcome::Accepted { attempts, demoted, .. } = outcome else { panic!("2 回目で受理のはず") };
+        assert_eq!(attempts, 2, "strict は書き直させる");
+        assert!(demoted.is_empty());
+    }
+
+    /// 【逃げ道の線】lenient でも、その場にいない人物の台詞は従来どおり却下する (一貫性の芯)。
+    /// GM 向けの書式の漏れ `名前 (id):「…」` は id で台詞の段に戻り、同じ照合を受ける
+    /// (E-1 2 周目の漏れは、正本の上では店にいない源蔵の台詞だった)。
+    #[tokio::test]
+    async fn lenient_still_rejects_absent_speakers_including_rescued_format_leaks() {
+        let sc = dialogue_scenario();
+        let mut s = sc.initial_state(1);
+        let p = ScriptedProposer::lenient(vec![
+            spoken(&[("alice", "やあ")]),
+            spoken(&[("", "教室が静まる。\nアリス (alice):「やあ」")]),
+            spoken(&[("", "教室が静まる。\n凛花 (rinka):「遅いわね」")]),
+        ]);
+        let outcome =
+            run_turn(&p, &mut s, &sc, "x", 3, Lang::Ja, &[], &[], &[], &[], &[], &[], &[]).await.unwrap();
+        let TurnOutcome::Accepted { attempts, retries, segments, gm_narration, demoted, .. } = outcome else {
+            panic!("3 回目で受理のはず")
+        };
+        assert_eq!(attempts, 3);
+        for cause in &retries {
+            assert!(
+                matches!(cause, RetryCause::Rejected(r)
+                    if matches!(&r[..], [RejectReason::SpeakerNotPresent { speaker, .. }] if speaker == "alice")),
+                "不在の alice で却下: {cause:?}"
+            );
+        }
+        assert_eq!(segments[1].speaker, Some(gm_core::Speaker::Entity("rinka".into())), "漏れは台詞の段に戻る");
+        assert_eq!(gm_narration, "教室が静まる。\n凛花 (rinka):「遅いわね」");
+        assert!(demoted.is_empty());
+    }
+
+    /// 【方針の出どころ】本番の提案者 (`LlmClient`) は登録モデルの設定 (`LlmConfig::lenient_speakers`
+    /// = `LLM_LENIENT_SPEAKERS`) をそのまま答える。既定は strict。
+    #[test]
+    fn llm_client_answers_the_speaker_policy_from_its_config() {
+        let mut cfg = llm_client::LlmConfig::new("https://api.openai.com/v1", "k", "m");
+        let strict = llm_client::LlmClient::new(cfg.clone()).unwrap();
+        assert_eq!(strict.speaker_policy(), gm_core::SpeakerPolicy::Strict);
+        cfg.lenient_speakers = true;
+        let lenient = llm_client::LlmClient::new(cfg).unwrap();
+        assert_eq!(lenient.speaker_policy(), gm_core::SpeakerPolicy::Lenient);
     }
 
     /// 【spec 35 改訂 (2026-10-16)】単騎では主人公の台詞を却下しない — 1 回目で受理され、

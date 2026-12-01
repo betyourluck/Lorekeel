@@ -380,6 +380,9 @@ export const messages = {
         useTools: "ツール呼び出し (function calling) を使う",
         useToolsNote:
           "基本は ON のままで大丈夫です。tool_choice の対応範囲はサーバごとに違いますが、接続先から自動判定し、拒否されたら自動で一段下げます（Meta のように「auto しか通らない」口も ON のまま動きます）。tools 自体を受け付けないサーバ（さくら AI Engine やローカル OpenAI 互換の一部）だけ OFF にしてください（プロンプトで JSON 出力を指示する経路に切替）。",
+        lenientSpeakers: "台詞の話者を緩く扱う（弱いモデル向け）",
+        lenientSpeakersNote:
+          "GM が台詞の話者の名前を書き損じたとき（「凛花さん」のような敬称つき・誤字・同じ名前の人物が 2 人）、書き直させずにその台詞を地の文として出します。安いモデルやローカルモデルで書き直しの往復が多いときだけ ON にしてください。その場にいない人物の台詞は、ON でも従来どおり書き直させます。",
         effort: "思考の深さ",
         effortOff: "使わない",
         maxTokens: "出力上限",
@@ -1459,6 +1462,9 @@ export const messages = {
         useTools: "Use tool calls (function calling)",
         useToolsNote:
           "Leave this ON in most cases. How much of tool_choice a server implements varies, but Kataribe detects it from the endpoint and steps down automatically if the server refuses (endpoints that only accept \"auto\", such as Meta, work with this ON). Turn it OFF only for servers that reject tools entirely, such as Sakura AI Engine or some local OpenAI-compatible servers (switches to instructing JSON output via the prompt).",
+        lenientSpeakers: "Lenient dialogue speakers (for weaker models)",
+        lenientSpeakersNote:
+          "When the GM gets a speaker's name wrong (an added honorific, a typo, or two characters sharing a name), show that line as narration instead of asking for a rewrite. Turn this on only if a cheaper or local model needs many rewrites. Lines from characters who are not present still get sent back for a rewrite.",
         effort: "Thinking depth",
         effortOff: "Off",
         maxTokens: "Output limit",

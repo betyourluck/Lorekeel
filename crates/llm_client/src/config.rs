@@ -225,6 +225,11 @@ pub struct LlmConfig {
     /// あり小さいプレフィックスは create が 400 になる — 無駄な create を避ける最適化 (下回っても
     /// 正しさは fallback が守る)。
     pub gemini_cache_min_chars: usize,
+    /// spec 35: 台詞の話者を緩く扱うか (`LLM_LENIENT_SPEAKERS`、既定 false)。**llm_client は読まない** —
+    /// 登録モデルごとの設定を GM のターンループ (harness の `DeltaProposer::speaker_policy`) へ運ぶだけ。
+    /// true なら引けない話者名の段を却下せず地の文へ降ろす (弱いモデル向けの逃げ道。不在の人物の
+    /// 台詞は従来どおり却下)。data_contract `DialogueSegments.speaker_policy`。
+    pub lenient_speakers: bool,
 }
 
 impl LlmConfig {
@@ -301,6 +306,7 @@ impl LlmConfig {
                 .unwrap_or(true),
             gemini_cache_ttl_secs: env_parse("LLM_GEMINI_CACHE_TTL", 900u64)?,
             gemini_cache_min_chars: env_parse("LLM_GEMINI_CACHE_MIN_CHARS", 4000usize)?,
+            lenient_speakers: flag_on(env_opt("LLM_LENIENT_SPEAKERS").as_deref()),
         };
         // 非 fatal の設定警告 (headroom / temperature 併用) を起動時に 1 回 surface する。
         for w in config.warnings() {
@@ -412,6 +418,8 @@ impl LlmConfig {
             gemini_cache_enabled: base.gemini_cache_enabled,
             gemini_cache_ttl_secs: base.gemini_cache_ttl_secs,
             gemini_cache_min_chars: base.gemini_cache_min_chars,
+            // 要約・編集は GM のターンループを通らないので効かないが、本体の値をそのまま継ぐ。
+            lenient_speakers: base.lenient_speakers,
         }))
     }
 
@@ -434,6 +442,7 @@ impl LlmConfig {
             gemini_cache_enabled: true,
             gemini_cache_ttl_secs: 900,
             gemini_cache_min_chars: 4000,
+            lenient_speakers: false,
         }
     }
 
@@ -502,6 +511,12 @@ pub(crate) fn resolve_tool_mode(
         matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no" | "off")
     });
     Ok(if disabled { ToolMode::Off } else { ToolMode::detect(base_url) })
+}
+
+/// 真偽の env の値 (`true` / `1` / `yes` / `on`、大文字小文字と前後の空白は問わない)。それ以外と
+/// 未設定は false — **既定 OFF の機能**向け (`LLM_USE_TOOLS` のような既定 ON の欄は逆の判定を使う)。
+pub fn flag_on(raw: Option<&str>) -> bool {
+    raw.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on"))
 }
 
 fn env_opt(key: &str) -> Option<String> {

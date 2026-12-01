@@ -140,6 +140,12 @@ const {
       {{ t("settings.model.useTools") }}
     </label>
     <HelpNote>{{ t("settings.model.useToolsNote") }}</HelpNote>
+    <!-- spec 35 の逃げ道 (登録モデルごと・既定 OFF)。引けない話者名の台詞を書き直させずに地の文で出す。 -->
+    <label class="flex items-center gap-2 text-sm text-parchment/70">
+      <input v-model="llm.lenient_speakers" type="checkbox" class="accent-ember" />
+      {{ t("settings.model.lenientSpeakers") }}
+    </label>
+    <HelpNote>{{ t("settings.model.lenientSpeakersNote") }}</HelpNote>
     <!-- 思考の深さと出力上限 (2026-09-10 ユーザー要望「他のモデルでは効かせて Opus では
          効かせない」)。**登録モデルごとの値**で、保存でこのモデルの .env に書かれる。
          対にしてあるのは、思考が出力上限を食うため — 深さだけ選べると上限 4096 の

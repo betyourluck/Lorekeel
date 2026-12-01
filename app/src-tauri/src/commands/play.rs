@@ -307,6 +307,9 @@ pub(crate) async fn do_play_turn(
             narration,
             gm_narration,
             segments,
+            // spec 35 の逃げ道 (登録モデルの「台詞の話者を緩く扱う」) で地の文へ降ろした段の理由。
+            // 画面には降ろした地の文 `ラベル「…」` がそのまま出る (理由は計器と CLI が見せる)。
+            demoted: _,
             summary,
             rolls,
             checks,

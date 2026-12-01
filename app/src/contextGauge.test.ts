@@ -13,6 +13,7 @@ function p(model: string, contextTokens?: number): AiModelProfile {
     useTools: true,
     effort: "",
     maxTokens: "",
+    lenientSpeakers: false,
     contextTokens,
   };
 }

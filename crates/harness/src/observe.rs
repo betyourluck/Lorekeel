@@ -23,9 +23,22 @@ use serde::Serialize;
 pub(crate) enum Proposal {
     /// 段の配列 (単一オブジェクトの救済もここ)。`speakers` は話者の欄の生の文字列 (地の文は数えない)。
     /// `ops` は提案した op の種類 (`move` / `set_flag` …、書かれた順)。却下の後の再提出で何が消えたかを見る。
-    Segments { count: usize, speakers: Vec<String>, ops: Vec<String> },
-    /// 文字列で返った (gm_core の救済で段に分けられる)。
-    Raw { chars: usize, ops: Vec<String> },
+    /// `leaks` は⑦ GM 向けの書式で書かれた地の文の行 ([`is_format_leak`])。**話者の解決の前**に拾う —
+    /// 解決は id の引ける漏れを台詞の段に戻す (spec 35 `gm_format_rescue`) ので、受理後の段からは数えられない。
+    Segments {
+        count: usize,
+        speakers: Vec<String>,
+        ops: Vec<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        leaks: Vec<String>,
+    },
+    /// 文字列で返った (gm_core の救済で段に分けられる)。`leaks` は上と同じ。
+    Raw {
+        chars: usize,
+        ops: Vec<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        leaks: Vec<String>,
+    },
     /// 構造化出力が壊れて読めなかった (`LlmError::Parse`)。
     Malformed,
     /// それ以外の提案者の失敗 (接続など)。
@@ -40,15 +53,27 @@ impl Proposal {
                     count: segs.len(),
                     speakers: segs.iter().filter_map(|s| s.speaker.clone()).collect(),
                     ops: op_names(&d.ops),
+                    leaks: segs
+                        .iter()
+                        .filter(|s| s.speaker.as_deref().map_or(true, |l| l.trim().is_empty()))
+                        .flat_map(|s| leak_lines(&s.text))
+                        .collect(),
                 },
-                gm_core::Narration::Raw(text) => {
-                    Proposal::Raw { chars: text.chars().count(), ops: op_names(&d.ops) }
-                }
+                gm_core::Narration::Raw(text) => Proposal::Raw {
+                    chars: text.chars().count(),
+                    ops: op_names(&d.ops),
+                    leaks: leak_lines(text),
+                },
             },
             Err(HarnessError::Proposer(llm_client::LlmError::Parse { .. })) => Proposal::Malformed,
             Err(e) => Proposal::Error { detail: e.to_string() },
         }
     }
+}
+
+/// 地の文の中の⑦の行 (前後の空白を落とす)。
+fn leak_lines(text: &str) -> Vec<String> {
+    text.lines().filter(|l| is_format_leak(l)).map(|l| l.trim().to_string()).collect()
 }
 
 /// op の種類の名前 (serde のタグ `op` の値)。
@@ -95,6 +120,11 @@ impl<P: DeltaProposer> DeltaProposer for Recorder<'_, P> {
         }
         r
     }
+
+    /// 包んだ提案者の方針をそのまま伝える (伝えないと計測のときだけ strict になる)。
+    fn speaker_policy(&self) -> gm_core::SpeakerPolicy {
+        self.inner.speaker_policy()
+    }
 }
 
 /// やり直し 1 回の原因 (`RetryCause` の jsonl 形)。
@@ -138,8 +168,11 @@ pub(crate) struct TurnRecord {
     pub segs: SegCounts,
     /// 「」/『』/`“”` を含む地の文の段の本文。
     pub quote_lines: Vec<String>,
-    /// ⑦ GM 向けの書式 `名前 (id):「…」` で書かれた地の文の行 ([`is_format_leak`])。
+    /// ⑦ GM 向けの書式 `名前 (id):「…」` で書かれた地の文の行 ([`is_format_leak`])。受理された提案
+    /// (最後の提案) の、話者の解決の**前**の行 — id の引ける漏れは受理後には台詞の段に戻っている。
     pub format_leaks: Vec<String>,
+    /// 話者の方針が lenient のとき、引けない話者名で地の文へ降ろした段の理由 (strict なら空)。
+    pub demoted: Vec<RejectReason>,
     pub moved: bool,
     pub requests: u64,
     pub prompt_tokens: u64,
@@ -178,15 +211,21 @@ pub(crate) fn turn_record(
         segs: SegCounts::default(),
         quote_lines: Vec::new(),
         format_leaks: Vec::new(),
+        demoted: Vec::new(),
         moved: meta.moved,
         requests: meta.usage.0,
         prompt_tokens: meta.usage.1,
         completion_tokens: meta.usage.2,
     };
     match outcome {
-        Ok(TurnOutcome::Accepted { segments, attempts, retries, .. }) => {
+        Ok(TurnOutcome::Accepted { segments, attempts, retries, demoted, .. }) => {
             r.accepted = true;
             r.attempts = *attempts;
+            r.demoted = demoted.clone();
+            r.format_leaks = match r.proposals.last() {
+                Some(Proposal::Segments { leaks, .. } | Proposal::Raw { leaks, .. }) => leaks.clone(),
+                _ => Vec::new(),
+            };
             r.retries = retries
                 .iter()
                 .map(|c| match c {
@@ -203,9 +242,6 @@ pub(crate) fn turn_record(
                         if seg.text.contains(['「', '『', '“']) {
                             r.quote_lines.push(seg.text.clone());
                         }
-                        r.format_leaks.extend(
-                            seg.text.lines().filter(|l| is_format_leak(l)).map(|l| l.trim().to_string()),
-                        );
                     }
                     Some(Speaker::Entity(_)) => r.segs.dlg += 1,
                     Some(Speaker::Extra(_)) => r.segs.extra += 1,
@@ -295,8 +331,9 @@ mod tests {
                     count: 2,
                     speakers: vec!["あかり".into()],
                     ops: vec!["move".into(), "set_flag".into()],
+                    leaks: vec![],
                 },
-                Proposal::Raw { chars: 6, ops: vec!["add_item".into()] },
+                Proposal::Raw { chars: 6, ops: vec!["add_item".into()], leaks: vec![] },
                 Proposal::Malformed,
                 Proposal::Error { detail: "提案が得られない: 切れた".into() },
             ]
@@ -355,13 +392,15 @@ locations:
         assert!(r.accepted);
         assert_eq!(r.attempts, 2);
         assert_eq!(r.proposals.len(), 2);
-        assert_eq!(r.segs, SegCounts { narr: 2, dlg: 1, extra: 1 });
-        assert_eq!(r.quote_lines.len(), 2, "「」を含む地の文の段は 2 つ: {:?}", r.quote_lines);
+        // 漏れの行は解決で rinka の台詞の段に戻る (spec 35 gm_format_rescue) = 台詞 2・地の文 2。
+        assert_eq!(r.segs, SegCounts { narr: 2, dlg: 2, extra: 1 });
+        assert_eq!(r.quote_lines, vec!["喫茶「夕凪」の看板が鳴る。".to_string()], "「」を含む地の文の段");
         assert_eq!(
             r.format_leaks,
             vec!["山崎凛花 (rinka):「お待たせ」".to_string()],
-            "⑦ は地の文の段の中の行単位で拾う (店名の「」は拾わない)"
+            "⑦ は受理された提案の地の文から、解決の前に行単位で拾う (店名の「」は拾わない)"
         );
+        assert!(r.demoted.is_empty(), "strict の提案者は降ろさない");
         let RetryRecord::Rejected { reasons } = &r.retries[0] else { panic!("却下のはず: {:?}", r.retries) };
         assert!(matches!(reasons[0], RejectReason::SpeakerNotPresent { .. }), "{reasons:?}");
         assert_eq!((r.requests, r.prompt_tokens, r.completion_tokens), (2, 100, 10));
@@ -374,6 +413,41 @@ locations:
         assert_eq!(v["proposals"][0]["form"], "segments");
         assert_eq!(v["tag"], "P1");
         assert_eq!(v["format_leaks"][0], "山崎凛花 (rinka):「お待たせ」");
+    }
+
+    /// 【spec 35 の逃げ道の計測】Recorder は包んだ提案者の話者の方針をそのまま伝える (伝えないと
+    /// 計測のときだけ strict になり、lenient のモデルを測れない)。lenient で地の文へ降ろした段の理由は
+    /// `demoted` に、救済した書式漏れは提案の `leaks` と `format_leaks` に残る。
+    #[tokio::test]
+    async fn recorder_passes_the_speaker_policy_through_and_records_demotions() {
+        struct LenientFake(Fake);
+        impl DeltaProposer for LenientFake {
+            async fn propose(&self, m: &[ChatMessage]) -> Result<StateDelta, HarnessError> {
+                self.0.propose(m).await
+            }
+            fn speaker_policy(&self) -> gm_core::SpeakerPolicy {
+                gm_core::SpeakerPolicy::Lenient
+            }
+        }
+        let sc = scenario();
+        let mut s = sc.initial_state(1);
+        let fake = LenientFake(Fake(Mutex::new(VecDeque::from(vec![Ok(spoken(&[
+            ("凛花さん", "待って"),
+            ("", "凛花 (rinka):「遅いわね」"),
+        ]))]))));
+        let rec = Recorder::new(&fake, true);
+        assert_eq!(rec.speaker_policy(), gm_core::SpeakerPolicy::Lenient);
+        let outcome =
+            harness::run_turn(&rec, &mut s, &sc, "入る", 3, Lang::Ja, &[], &[], &[], &[], &[], &[], &[]).await;
+        let meta = TurnMeta { model: "m", package: "p", index: 1, tag: None, turn: s.turn, moved: false, usage: (1, 0, 0) };
+        let r = turn_record(meta, &outcome, rec.into_proposals());
+        assert!(r.accepted && r.attempts == 1, "{r:?}");
+        assert!(matches!(&r.demoted[..], [RejectReason::UnknownSpeaker { label, .. }] if label == "凛花さん"), "{:?}", r.demoted);
+        assert_eq!(r.segs, SegCounts { narr: 1, dlg: 1, extra: 0 }, "降ろした段は地の文・漏れは台詞");
+        assert_eq!(r.format_leaks, vec!["凛花 (rinka):「遅いわね」".to_string()]);
+        let v: serde_json::Value = serde_json::to_value(&r).unwrap();
+        assert_eq!(v["demoted"][0]["code"], "unknown_speaker");
+        assert_eq!(v["proposals"][0]["leaks"][0], "凛花 (rinka):「遅いわね」");
     }
 
     /// 【⑦】GM 向けの書式 `名前 (id):「…」` だけを漏れとして拾う。店名の「」・表示用の `名前「…」`

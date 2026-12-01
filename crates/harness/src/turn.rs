@@ -317,6 +317,9 @@ pub enum TurnOutcome {
         gm_narration: String,
         /// 話者を解決した段 (spec 35)。提示層の吹き出しと読み上げの素。
         segments: Vec<gm_core::ResolvedSegment>,
+        /// 話者の方針が lenient のとき、引けない話者名で地の文へ降ろした段の理由 (spec 35 の
+        /// 弱いモデル向けの逃げ道)。strict なら常に空。計器と CLI が「緩めた」ことを見せる素。
+        demoted: Vec<RejectReason>,
         /// GM 自身が書いたこのターンの経緯 1 行 (StateDelta.summary、非検証)。
         /// 呼び出し側が [`chronicle_entry`] で経緯ログに積む素。
         summary: String,
@@ -491,7 +494,10 @@ pub async fn run_turn<P: DeltaProposer>(
 
         // spec 35: 話者の解決 (scenario が要る) と ops の裁定は独立なので、両方の却下理由を
         // 合わせて 1 回の自己修復に載せる (片方ずつ直させると往復が増える)。
-        let resolved = gm_core::resolve_narration(scenario, &delta.narration);
+        // 解決の方針は提案者 (= モデルの設定) が答える: lenient なら引けない話者名の段を
+        // 地の文に降ろす (弱いモデル向けの逃げ道。不在・操作中の照合は下の apply_checked で変わらず効く)。
+        let resolved =
+            gm_core::resolve_narration_with(scenario, &delta.narration, proposer.speaker_policy());
         let mut reasons: Vec<RejectReason> = match &resolved {
             Ok(_) => Vec::new(),
             Err(r) => r.clone(),
@@ -499,7 +505,7 @@ pub async fn run_turn<P: DeltaProposer>(
         if let Verdict::Reject { reasons: r } = adjudicate(state, scenario, &delta) {
             reasons.extend(r);
         }
-        if let (true, Ok(segments)) = (reasons.is_empty(), resolved) {
+        if let (true, Ok(gm_core::ResolvedNarration { segments, demoted })) = (reasons.is_empty(), resolved) {
             // spec 08-B: 所持品差分の計上用に apply 前の inventory を写す (小さい map)。
             let inv_before = state.inventory.clone();
             // spec 35: 写しへ適用 → 話者を照合 (開始時 ∪ 適用後の顔ぶれ) → 通れば確定。
@@ -511,6 +517,7 @@ pub async fn run_turn<P: DeltaProposer>(
                         narration: gm_core::plain(scenario, &segments),
                         gm_narration: gm_core::plain_for_gm(scenario, &segments),
                         segments,
+                        demoted,
                         summary: delta.summary,
                         rolls: out.rolls,
                         checks: out.checks,

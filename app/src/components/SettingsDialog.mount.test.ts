@@ -34,6 +34,7 @@ interface EnvView {
   use_tools: boolean;
   effort: string;
   max_tokens: string;
+  lenient_speakers: boolean;
 }
 
 const OPUS: AiModelProfile = {
@@ -45,6 +46,7 @@ const OPUS: AiModelProfile = {
   useTools: true,
   effort: "",
   maxTokens: "",
+  lenientSpeakers: false,
 };
 
 /** 資格情報ストアの写し (spec 34)。登録モデルの鍵は `profile:<id>` ではなく id をそのまま鍵にして持つ。 */
@@ -82,6 +84,7 @@ function ipcFor(env: EnvView, keyring: Keyring = {}): IpcTable {
       env.use_tools = a?.useTools !== false;
       env.effort = String(a?.effort ?? "");
       env.max_tokens = String(a?.maxTokens ?? "");
+      env.lenient_speakers = a?.lenientSpeakers === true;
       return []; // 警告なし
     },
     // 保存後の refreshLlmModel がウィンドウタイトルを書き換える
@@ -102,6 +105,7 @@ async function openModelTab(): Promise<{ wrapper: VueWrapper; env: EnvView; keyr
     use_tools: true,
     effort: "",
     max_tokens: "",
+    lenient_speakers: false,
   };
   const wrapper = mountWith(SettingsDialog, {}, ipcFor(env, keyring));
   await flushPromises();
@@ -180,6 +184,31 @@ describe("保存 + 登録モデルを更新 (#103)", () => {
   });
 });
 
+describe("台詞の話者を緩く扱う (spec 35 の逃げ道)", () => {
+  const lenientBox = (w: VueWrapper) => {
+    const label = w.findAll("label").find((l) => l.text() === t("settings.model.lenientSpeakers"));
+    if (!label) throw new Error("「台詞の話者を緩く扱う」のチェックが見つからない");
+    return label.get('input[type="checkbox"]');
+  };
+
+  it("既定は OFF。入れて保存すると .env と登録モデルの両方に入り、選択は外れない", async () => {
+    const { wrapper, env } = await openModelTab();
+    expect((lenientBox(wrapper).element as HTMLInputElement).checked).toBe(false);
+    await lenientBox(wrapper).setValue(true);
+
+    await typePricingAndSave(wrapper);
+
+    const calls = ipcCalls.filter((c) => c.cmd === "set_llm_config");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args?.lenientSpeakers).toBe(true);
+    expect(env.lenient_speakers).toBe(true);
+    expect(storedProfile().lenientSpeakers).toBe(true);
+    // 登録と .env が一致したまま = 選択が外れない (突き合わせに欄が入っている)
+    const select = wrapper.findAll("select").find((s) => s.find(`option[value="${OPUS.id}"]`).exists());
+    expect((select?.element as HTMLSelectElement | undefined)?.value).toBe(OPUS.id);
+  });
+});
+
 describe("API キーの保存先 (spec 34)", () => {
   it("資格情報ストアが使えなければ鍵ごと localStorage へ退避し、そう言う", async () => {
     const { wrapper } = await openModelTabWith({
@@ -218,6 +247,7 @@ async function openModelTabWith(extra: IpcTable): Promise<{ wrapper: VueWrapper 
     use_tools: true,
     effort: "",
     max_tokens: "",
+    lenient_speakers: false,
   };
   const wrapper = mountWith(SettingsDialog, {}, { ...ipcFor(env, { [OPUS.id]: OPUS.apiKey }), ...extra });
   await flushPromises();

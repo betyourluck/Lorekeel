@@ -701,6 +701,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 narration,
                 gm_narration,
                 segments: _,
+                demoted,
                 summary,
                 rolls,
                 checks,
@@ -878,6 +879,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             }
                         }
                     }
+                }
+                // spec 35 の逃げ道 (LLM_LENIENT_SPEAKERS): 引けない話者名の段を却下せず地の文へ降ろした。
+                for r in &demoted {
+                    println!("  [話者を引けず地の文にした: {}]", r.localize(lang));
                 }
                 println!(
                     "  [所在: {} / 所持: {} / 能力値: {}]",

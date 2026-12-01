@@ -139,7 +139,7 @@ impl<'de> Deserialize<'de> for Narration {
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Narration, A::Error> {
                 // 要素の失敗はそのまま伝播させる (理由を捨てない = #93)。
                 let mut v = Vec::new();
-                while let Some(seg) = seq.next_element::<Segment>()? {
+                while let Some(Element(seg)) = seq.next_element::<Element>()? {
                     v.push(seg);
                 }
                 Ok(Narration::Segments(v))
@@ -148,6 +148,33 @@ impl<'de> Deserialize<'de> for Narration {
                 // 段 1 つを配列で包まずに書く出力も受ける (#64 の one_or_many と同じ救済)。
                 let seg = Segment::deserialize(de::value::MapAccessDeserializer::new(map))?;
                 Ok(Narration::Segments(vec![seg]))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+/// 段の配列の要素。段のほか、**文字列の要素は地の文の段として受ける** (弱いモデルが
+/// `["地の文", {speaker, text}]` と混ぜて書く崩れの救済。単一オブジェクト・null と同じく受け側の
+/// 救済で、schema には出さない)。段の欄の誤りは理由ごと伝播する (#93)。
+struct Element(Segment);
+
+impl<'de> Deserialize<'de> for Element {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Element;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("段 ({speaker?, text}) か地の文の文字列")
+            }
+            fn visit_str<E: de::Error>(self, s: &str) -> Result<Element, E> {
+                Ok(Element(Segment { speaker: None, text: s.to_string() }))
+            }
+            fn visit_string<E: de::Error>(self, s: String) -> Result<Element, E> {
+                Ok(Element(Segment { speaker: None, text: s }))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Element, A::Error> {
+                Segment::deserialize(de::value::MapAccessDeserializer::new(map)).map(Element)
             }
         }
         d.deserialize_any(V)
@@ -313,45 +340,97 @@ fn strip_quotes(text: &str) -> String {
         .unwrap_or_else(|| text.to_string())
 }
 
-/// 語りの全段の話者を解決する。生の文字列は行頭の `名前「…」` で、手順 0〜2 で主人公か登場人物に
-/// 解決できた行だけを台詞の段にし、残りは地の文の段にする (名もない人物は台詞にしない —
-/// 文字列では行頭の語が話者か語りの一部か判別できない)。
+/// 話者の解決の方針 (data_contract `DialogueSegments.speaker_policy`)。登録モデルごとの設定
+/// (`LLM_LENIENT_SPEAKERS`) から harness が選ぶ。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SpeakerPolicy {
+    /// 引けない話者 (手順 2 の曖昧・手順 3 の書き損じ) はデルタ全体を却下して書き直させる。
+    #[default]
+    Strict,
+    /// 引けない話者の段は却下せず、地の文 `ラベル「text」` に降ろす (弱いモデル向けの逃げ道)。
+    Lenient,
+}
+
+/// 解決の結果。`demoted` は lenient で地の文へ降ろした段の理由 (strict なら常に空)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedNarration {
+    pub segments: Vec<ResolvedSegment>,
+    pub demoted: Vec<RejectReason>,
+}
+
+/// [`resolve_narration`] に方針を足したもの (data_contract `DialogueSegments.speaker_policy`)。
+///
+/// - strict: 引けない話者 (`AmbiguousSpeaker` / `UnknownSpeaker`) があれば全段ぶんの理由で `Err`。
+/// - lenient: その段を地の文 `ラベル「text」` に降ろして `Ok` にし、理由は `demoted` に残す。
+///   照合 ([`apply_checked`] の不在・操作中) は方針によらない — ここでは名前を引くだけ。
+pub fn resolve_narration_with(
+    scenario: &Scenario,
+    narration: &Narration,
+    policy: SpeakerPolicy,
+) -> Result<ResolvedNarration, Vec<RejectReason>> {
+    let segs = match narration {
+        Narration::Raw(s) => {
+            let lines = split_lines(s, |l| {
+                gm_format_line(scenario, l).or_else(|| raw_line_as_dialogue(scenario, l))
+            });
+            return Ok(ResolvedNarration { segments: lines, demoted: Vec::new() });
+        }
+        Narration::Segments(segs) => segs,
+    };
+    let mut out = Vec::new();
+    let mut reasons: Vec<RejectReason> = Vec::new();
+    for seg in segs {
+        let label = seg.speaker.as_deref().map(str::trim).unwrap_or("");
+        if label.is_empty() {
+            out.extend(split_prose(scenario, &seg.text));
+            continue;
+        }
+        match resolve_label(scenario, label) {
+            Ok(sp) => out.push(ResolvedSegment { speaker: Some(sp), text: strip_quotes(&seg.text) }),
+            Err(r) => {
+                if policy == SpeakerPolicy::Lenient {
+                    out.push(ResolvedSegment {
+                        speaker: None,
+                        text: format!("{label}「{}」", strip_quotes(&seg.text)),
+                    });
+                }
+                if !reasons.contains(&*r) {
+                    reasons.push(*r);
+                }
+            }
+        }
+    }
+    match policy {
+        SpeakerPolicy::Strict if !reasons.is_empty() => Err(reasons),
+        SpeakerPolicy::Strict => Ok(ResolvedNarration { segments: out, demoted: Vec::new() }),
+        SpeakerPolicy::Lenient => Ok(ResolvedNarration { segments: out, demoted: reasons }),
+    }
+}
+
+/// 語りの全段の話者を解決する (方針は strict)。生の文字列は行頭の `名前「…」` で、手順 0〜2 で
+/// 主人公か登場人物に解決できた行だけを台詞の段にし、残りは地の文の段にする (名もない人物は
+/// 台詞にしない — 文字列では行頭の語が話者か語りの一部か判別できない)。地の文の段と生の文字列の
+/// GM 向けの書式の漏れ `名前 (id):「…」` は id で台詞の段に戻す ([`gm_format_line`])。
 ///
 /// 却下理由は**全段ぶんまとめて**返す (1 回の自己修復で全部直させる)。
 pub fn resolve_narration(
     scenario: &Scenario,
     narration: &Narration,
 ) -> Result<Vec<ResolvedSegment>, Vec<RejectReason>> {
-    match narration {
-        Narration::Raw(s) => Ok(split_raw(scenario, s)),
-        Narration::Segments(segs) => {
-            let mut out = Vec::new();
-            let mut reasons = Vec::new();
-            for seg in segs {
-                let label = seg.speaker.as_deref().map(str::trim).unwrap_or("");
-                if label.is_empty() {
-                    out.push(ResolvedSegment { speaker: None, text: seg.text.clone() });
-                    continue;
-                }
-                match resolve_label(scenario, label) {
-                    Ok(sp) => out.push(ResolvedSegment { speaker: Some(sp), text: strip_quotes(&seg.text) }),
-                    Err(r) => {
-                        if !reasons.contains(&*r) {
-                            reasons.push(*r);
-                        }
-                    }
-                }
-            }
-            if reasons.is_empty() {
-                Ok(out)
-            } else {
-                Err(reasons)
-            }
-        }
+    resolve_narration_with(scenario, narration, SpeakerPolicy::Strict).map(|r| r.segments)
+}
+
+/// 地の文の段。GM 向けの書式の漏れが無ければ**1 字も変えずに** 1 段で返す (行を割り直さない)。
+fn split_prose(scenario: &Scenario, text: &str) -> Vec<ResolvedSegment> {
+    if text.lines().any(|l| gm_format_line(scenario, l).is_some()) {
+        split_lines(text, |l| gm_format_line(scenario, l))
+    } else {
+        vec![ResolvedSegment { speaker: None, text: text.to_string() }]
     }
 }
 
-fn split_raw(scenario: &Scenario, s: &str) -> Vec<ResolvedSegment> {
+/// 行ごとに `as_line` で台詞の段に取り出し、残りの連続した行は地の文の段にまとめる (順を保つ)。
+fn split_lines(s: &str, as_line: impl Fn(&str) -> Option<ResolvedSegment>) -> Vec<ResolvedSegment> {
     let mut out: Vec<ResolvedSegment> = Vec::new();
     let mut prose: Vec<&str> = Vec::new();
     let flush = |prose: &mut Vec<&str>, out: &mut Vec<ResolvedSegment>| {
@@ -364,7 +443,7 @@ fn split_raw(scenario: &Scenario, s: &str) -> Vec<ResolvedSegment> {
         }
     };
     for line in s.lines() {
-        if let Some(line_seg) = raw_line_as_dialogue(scenario, line) {
+        if let Some(line_seg) = as_line(line) {
             flush(&mut prose, &mut out);
             out.push(line_seg);
         } else {
@@ -373,6 +452,34 @@ fn split_raw(scenario: &Scenario, s: &str) -> Vec<ResolvedSegment> {
     }
     flush(&mut prose, &mut out);
     out
+}
+
+/// GM 向けの書式の漏れ (data_contract `DialogueSegments.gm_format_rescue`)。行全体が
+/// `名前 (id):「…」` (括弧とコロンは全角も・空白は任意・名前は空でない) で、id が登場人物の id
+/// (ASCII の大文字小文字は区別しない) か `player` のときだけ id の台詞の段にする。直前の語りの還流
+/// ([`plain_for_gm`]) の書式を GM がそのまま地の文に書いた形 (E-1 2 周目)。**名前の部分は見ない**
+/// (その実例は姓が誤っていた)。名もない人物の `ラベル:「…」` は拾わない (吹き出しを捏造しない)。
+fn gm_format_line(scenario: &Scenario, line: &str) -> Option<ResolvedSegment> {
+    let t = line.trim();
+    if !t.ends_with('」') {
+        return None;
+    }
+    let open = t.find('「')?;
+    let head = t[..open].trim_end();
+    let head = head.strip_suffix([':', '：'])?.trim_end();
+    let head = head.strip_suffix([')', '）'])?;
+    let paren = head.rfind(['(', '（'])?;
+    let id = &head[paren + head[paren..].chars().next()?.len_utf8()..];
+    let name = head[..paren].trim();
+    if name.is_empty() || id.is_empty() || id.chars().any(|c| c.is_whitespace() || "()（）".contains(c)) {
+        return None;
+    }
+    let entity = if id.eq_ignore_ascii_case(PLAYER) {
+        PLAYER.to_string()
+    } else {
+        scenario.characters.keys().find(|k| k.eq_ignore_ascii_case(id))?.clone()
+    };
+    Some(ResolvedSegment { speaker: Some(Speaker::Entity(entity)), text: strip_quotes(&t[open..]) })
 }
 
 /// 行全体が `名前「…」` で、名前が手順 0〜2 で一意に解決できるときだけ台詞の段にする。
@@ -717,5 +824,91 @@ triggers:
         .unwrap();
         assert_eq!(plain(&s, &segs), "霧が出た。\n凛花「遅いわね」\n店員「毎度」");
         assert_eq!(plain_for_gm(&s, &segs), "霧が出た。\n凛花 (rinka):「遅いわね」\n店員:「毎度」");
+    }
+
+    /// 【書式漏れの救済 (spec 35 ⑦)】GM が直前の語りの還流 (`plain_for_gm`) の書式 `名前 (id):「…」` を
+    /// そのまま地の文に書いた行は、id で台詞の段に戻す。E-1 2 周目 (grok-4.3) の
+    /// `山崎源蔵 (genzo):「いらっしゃい」` は姓が誤っていた = 名前の部分は見ない。
+    /// 救済した段も照合を通る (書式を写しただけで不在の人物が喋れるようにはしない)。
+    #[test]
+    fn gm_format_leak_lines_become_dialogue_by_id() {
+        let s = sc();
+        let n = Narration::Segments(vec![prose("扉を開けると声がした。\n山崎凛花 (rinka):「いらっしゃい」\n香ばしい匂いがする。")]);
+        assert_eq!(
+            resolve_narration(&s, &n).unwrap(),
+            vec![
+                ResolvedSegment { speaker: None, text: "扉を開けると声がした。".into() },
+                ResolvedSegment { speaker: Some(Speaker::Entity("rinka".into())), text: "いらっしゃい".into() },
+                ResolvedSegment { speaker: None, text: "香ばしい匂いがする。".into() },
+            ]
+        );
+        // 全角の括弧とコロン・id の大文字小文字・空白の有無・主人公。
+        for (text, who) in [("凛花（Rinka）：「遅いわね」", "rinka"), ("坂上 (player): 「ただいま」", PLAYER)] {
+            let v = resolve_narration(&s, &Narration::Segments(vec![prose(text)])).unwrap();
+            assert_eq!(v.len(), 1, "{text}: {v:?}");
+            assert_eq!(v[0].speaker, Some(Speaker::Entity(who.into())), "{text}");
+        }
+        // 生の文字列でも同じ (行頭の `名前「…」` の救済では拾えない形)。
+        let v = resolve_narration(&s, &Narration::Raw("扉が開く。\n山崎凛花 (rinka):「いらっしゃい」".into())).unwrap();
+        assert_eq!(v[1], ResolvedSegment { speaker: Some(Speaker::Entity("rinka".into())), text: "いらっしゃい".into() });
+        // 拾わないもの (名もない人物の書式・引けない id・行の途中で終わる・名前が無い・店名の「」)。
+        // 漏れの無い地の文の段は 1 字も変えない。
+        for text in [
+            "店員:「毎度」",
+            "凛花 (rinnka):「…」",
+            "凛花 (rinka):「遅い」と笑った。",
+            "(rinka):「…」",
+            "喫茶「夕凪」の看板が揺れる。\n  字下げした行。\n", // 末尾の改行も含めて変えない
+        ] {
+            let v = resolve_narration(&s, &Narration::Segments(vec![prose(text)])).unwrap();
+            assert_eq!(v, vec![ResolvedSegment { speaker: None, text: text.into() }], "{text}");
+        }
+        // 救済した段も照合を通る: その場にいない alice は今いる人物つきで却下。
+        let segs = resolve_narration(&s, &Narration::Segments(vec![prose("アリス (alice):「やあ」")])).unwrap();
+        let mut st = s.initial_state(1);
+        let r = apply_checked(&mut st, &s, &StateDelta::new("", vec![]), &segs, &[]).unwrap_err();
+        assert!(matches!(&r[..], [RejectReason::SpeakerNotPresent { speaker, .. }] if speaker == "alice"), "{r:?}");
+    }
+
+    /// 【話者の方針 (弱いモデル向けの逃げ道)】lenient は引けない話者 (曖昧・書き損じ) の段を却下せず
+    /// 地の文 `ラベル「…」` に降ろし、理由を `demoted` に残す。strict (既定) は従来どおり却下。
+    /// 解決できる段・名もない人物の段は方針によらず同じ。
+    #[test]
+    fn lenient_policy_demotes_unresolvable_speakers_to_prose() {
+        let mut s = sc();
+        s.characters.get_mut("bob").unwrap().name = "アリス".into(); // alice と bob が同名 = 曖昧
+        let n = Narration::Segments(vec![
+            line("rinka", "遅い"),
+            line("凛花さん", "「待って」"),
+            line("アリス", "…"),
+            line("店員", "毎度"),
+        ]);
+        assert_eq!(SpeakerPolicy::default(), SpeakerPolicy::Strict);
+        let strict = resolve_narration_with(&s, &n, SpeakerPolicy::Strict).unwrap_err();
+        assert_eq!(strict.len(), 2, "{strict:?}");
+        assert_eq!(resolve_narration(&s, &n).unwrap_err(), strict, "resolve_narration は strict");
+        let r = resolve_narration_with(&s, &n, SpeakerPolicy::Lenient).unwrap();
+        assert_eq!(
+            r.segments,
+            vec![
+                ResolvedSegment { speaker: Some(Speaker::Entity("rinka".into())), text: "遅い".into() },
+                ResolvedSegment { speaker: None, text: "凛花さん「待って」".into() },
+                ResolvedSegment { speaker: None, text: "アリス「…」".into() },
+                ResolvedSegment { speaker: Some(Speaker::Extra("店員".into())), text: "毎度".into() },
+            ]
+        );
+        assert_eq!(r.demoted, strict, "降ろした理由 = strict が却下した理由");
+        let ok = resolve_narration_with(&s, &Narration::Segments(vec![line("rinka", "…")]), SpeakerPolicy::Strict).unwrap();
+        assert!(ok.demoted.is_empty());
+    }
+
+    /// 【受け側】段の配列に文字列の要素が混ざる出力 (弱いモデルの崩れ) は地の文の段として受ける。
+    /// 段の欄の誤りは従来どおり理由つきで落ちる (#93)。
+    #[test]
+    fn string_elements_in_the_array_are_prose_segments() {
+        let n: Narration = serde_yaml::from_str(r#"["霧が出た。", {"speaker":"rinka","text":"遅い"}]"#).unwrap();
+        assert_eq!(n, Narration::Segments(vec![prose("霧が出た。"), line("rinka", "遅い")]));
+        let err = serde_yaml::from_str::<Narration>(r#"["霧", {"speaker":"rinka"}]"#).unwrap_err();
+        assert!(err.to_string().contains("text"), "欄の誤りが残る: {err}");
     }
 }

@@ -35,6 +35,7 @@ const profile = (over: Partial<AiModelProfile> = {}): AiModelProfile => ({
   useTools: true,
   effort: "",
   maxTokens: "",
+  lenientSpeakers: false,
   ...over,
 });
 
@@ -45,6 +46,7 @@ const config = (over: Record<string, unknown> = {}) => ({
   use_tools: true,
   effort: "",
   max_tokens: "",
+  lenient_speakers: false,
   ...over,
 });
 
@@ -69,6 +71,14 @@ describe("profileMatchesConfig", () => {
     expect(
       profileMatchesConfig(profile({ maxTokens: "16000" }), config({ max_tokens: "16000" })),
     ).toBe(true);
+  });
+
+  it("台詞の話者を緩く扱うかだけ違うなら一致ではない (spec 35 の逃げ道)", () => {
+    expect(profileMatchesConfig(profile({ lenientSpeakers: true }), config())).toBe(false);
+    expect(profileMatchesConfig(profile(), config({ lenient_speakers: true }))).toBe(false);
+    expect(profileMatchesConfig(profile({ lenientSpeakers: true }), config({ lenient_speakers: true }))).toBe(true);
+    // 欄を返さない古い backend の view は OFF として突き合わせる
+    expect(profileMatchesConfig(profile(), config({ lenient_speakers: undefined }))).toBe(true);
   });
 
   it("前後の空白は無視する (未設定と空白だけを同じに扱う)", () => {
@@ -115,17 +125,28 @@ describe("loadAiProfiles", () => {
     expect(p.effort).toBe("");
     expect(p.maxTokens).toBe("");
     expect(p.useTools).toBe(true); // 既存の既定も変えていない
+    expect(p.lenientSpeakers).toBe(false); // spec 35 の逃げ道は既定 OFF
   });
 
   it("保存された値は読み戻る", () => {
     stubStorage({
       "kataribe.aiModelProfiles": JSON.stringify([
-        { id: "n", name: "flash", model: "m", baseUrl: "b", apiKey: "k", effort: "high", maxTokens: "16000" },
+        {
+          id: "n",
+          name: "flash",
+          model: "m",
+          baseUrl: "b",
+          apiKey: "k",
+          effort: "high",
+          maxTokens: "16000",
+          lenientSpeakers: true,
+        },
       ]),
     });
     const [p] = loadAiProfiles();
     expect(p.effort).toBe("high");
     expect(p.maxTokens).toBe("16000");
+    expect(p.lenientSpeakers).toBe(true);
   });
 
   it("コンテキスト長は正の整数だけ読み戻る (spec 30 追補)", () => {
@@ -153,6 +174,7 @@ describe("API キーを localStorage に置かない (spec 34)", () => {
     useTools: true,
     effort: "",
     maxTokens: "",
+    lenientSpeakers: false,
   };
   beforeEach(() => stubStorage());
 

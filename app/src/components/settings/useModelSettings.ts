@@ -35,6 +35,8 @@ interface LlmConfigView {
   effort: string;
   /** LLM_MAX_TOKENS ("" = llm_client の既定 4096)。思考は**この上限を食う**。 */
   max_tokens: string;
+  /** LLM_LENIENT_SPEAKERS (spec 35 の逃げ道、既定 false)。 */
+  lenient_speakers: boolean;
 }
 
 export function useModelSettings(secrets: SecretStatus) {
@@ -48,6 +50,7 @@ export function useModelSettings(secrets: SecretStatus) {
     use_tools: true,
     effort: "",
     max_tokens: "",
+    lenient_speakers: false,
   });
   const llmStatus = ref("");
   /** 保存時に backend (`LlmConfig::warnings`) が返す組み合わせの警告。 */
@@ -145,6 +148,7 @@ export function useModelSettings(secrets: SecretStatus) {
       use_tools: p.useTools,
       effort: p.effort,
       max_tokens: p.maxTokens,
+      lenient_speakers: p.lenientSpeakers,
     };
     llmWarnings.value = []; // 表示を替えただけ = まだ書いていないので前の警告は当たらない
     pricingForm.value = pricingToForm(p.pricing);
@@ -176,6 +180,7 @@ export function useModelSettings(secrets: SecretStatus) {
       useTools: llm.value.use_tools,
       effort: llm.value.effort.trim(),
       maxTokens: llm.value.max_tokens.trim(),
+      lenientSpeakers: llm.value.lenient_speakers,
       pricing: parsePricing(pricingForm.value),
       contextTokens: parseContextTokens(contextForm.value),
     };
@@ -350,6 +355,7 @@ export function useModelSettings(secrets: SecretStatus) {
         useTools: llm.value.use_tools,
         effort: llm.value.effort.trim(),
         maxTokens: llm.value.max_tokens.trim(),
+        lenientSpeakers: llm.value.lenient_speakers,
       });
       llmStatus.value = t("settings.status.llmSaved");
       if (sync) syncSelectionToConfig(); // 直接編集が登録済みと一致すればコンボの選択に反映
@@ -387,6 +393,7 @@ export function useModelSettings(secrets: SecretStatus) {
       useTools: llm.value.use_tools,
       effort: llm.value.effort.trim(),
       maxTokens: llm.value.max_tokens.trim(),
+      lenientSpeakers: llm.value.lenient_speakers,
       pricing,
       contextTokens,
     };

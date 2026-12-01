@@ -25,8 +25,8 @@ pub use engine::{
 };
 pub use reason::{Lang, RejectReason};
 pub use dialogue::{
-    apply_checked, check_speakers, plain, plain_for_gm, resolve_narration, Narration,
-    ResolvedSegment, Segment, Speaker,
+    apply_checked, check_speakers, plain, plain_for_gm, resolve_narration, resolve_narration_with,
+    Narration, ResolvedNarration, ResolvedSegment, Segment, Speaker, SpeakerPolicy,
 };
 pub use lint::{
     context_keys, gate_variant_keys, op_variant_keys, struct_keys, unknown_key_lints, unknown_keys,

@@ -23,6 +23,9 @@ pub(crate) struct LlmConfigView {
     /// 出力上限 (`LLM_MAX_TOKENS`)。**空 = 未設定 = llm_client の既定 4096**。
     /// 既定値を frontend に焼かない (`timeout_secs` の「0 は既定」と同じ流儀)。
     pub(crate) max_tokens: String,
+    /// spec 35 の逃げ道: 台詞の話者を緩く扱う (`LLM_LENIENT_SPEAKERS`、既定 false)。引けない話者名の段を
+    /// 却下せず地の文に降ろす (弱いモデル向け)。判定は llm_client の `flag_on` と同じ。
+    pub(crate) lenient_speakers: bool,
 }
 
 /// `LLM_USE_TOOLS` を解釈する (既定 true。"false"/"0"/"no"/"off" のみ false)。config.rs と同基準。
@@ -47,6 +50,7 @@ pub(crate) fn get_llm_config() -> LlmConfigView {
         use_tools: parse_use_tools(),
         effort: opt("LLM_EFFORT").unwrap_or_default(),
         max_tokens: opt("LLM_MAX_TOKENS").unwrap_or_default(),
+        lenient_speakers: llm_client::flag_on(std::env::var("LLM_LENIENT_SPEAKERS").ok().as_deref()),
     }
 }
 
@@ -77,6 +81,8 @@ pub(crate) fn validate_llm_tuning(effort: &str, max_tokens: &str) -> Result<(), 
 /// `app_data_dir/.env` へ永続化 (再起動後も効く。配布 exe でも書ける — 旧 repo_root/.env は
 /// インストール版で存在せず保存に失敗していた)。AIモデルタブの保存。
 #[tauri::command]
+// 引数は IPC の形 (frontend の invoke の欄) そのもの — 構造体に包むと frontend の呼び出しも変わる。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn set_llm_config(
     app: tauri::AppHandle,
     base_url: String,
@@ -85,6 +91,7 @@ pub(crate) fn set_llm_config(
     use_tools: bool,
     effort: String,
     max_tokens: String,
+    lenient_speakers: bool,
 ) -> Result<Vec<String>, String> {
     // 0) 値を検めてから書く (不正値を .env に置くと次の new_game が Config エラーで落ちる)。
     validate_llm_tuning(&effort, &max_tokens)?;
@@ -100,6 +107,9 @@ pub(crate) fn set_llm_config(
     // .env の行を消さずに「送らない」を表せる (upsert_env に行削除の機能は無い)。
     std::env::set_var("LLM_EFFORT", &effort);
     std::env::set_var("LLM_MAX_TOKENS", &max_tokens);
+    // spec 35 の逃げ道 (登録モデルごと)。false も明示して書く (前の登録の true を残さない)。
+    let lenient_s = if lenient_speakers { "true" } else { "false" };
+    std::env::set_var("LLM_LENIENT_SPEAKERS", lenient_s);
     // 2) app_data_dir/.env に永続化 (再起動後も効く)。親フォルダは初回に作る。
     let updates = [
         ("LLM_BASE_URL".to_string(), base_url),
@@ -108,6 +118,7 @@ pub(crate) fn set_llm_config(
         ("LLM_USE_TOOLS".to_string(), use_tools_s.to_string()),
         ("LLM_EFFORT".to_string(), effort),
         ("LLM_MAX_TOKENS".to_string(), max_tokens),
+        ("LLM_LENIENT_SPEAKERS".to_string(), lenient_s.to_string()),
     ];
     let store_warnings = persist_config(&app, &updates)?;
     // 3) 組み合わせの警告を返す (`LlmConfig::warnings`)。**この呼び出しが production 初**

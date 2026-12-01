@@ -27,6 +27,9 @@ export interface AiModelProfile {
   // backend が空を書くと env_opt が None に落とすので「送らない」を表せる。
   effort: string; // LLM_EFFORT ("" | low | medium | high | xhigh | max)。**GM だけに効く**
   maxTokens: string; // LLM_MAX_TOKENS ("" = llm_client の既定 4096)。思考は**この上限を食う**
+  /** spec 35 の逃げ道: 台詞の話者を緩く扱う (LLM_LENIENT_SPEAKERS、既定 false)。引けない話者名の台詞を
+   *  書き直させずに地の文として出す (弱いモデル向け)。その場にいない人物の台詞は ON でも書き直させる。 */
+  lenientSpeakers: boolean;
   /** spec 30: 単価 (USD / 100 万トークン)。**任意・3 欄揃ったときだけ** — 無ければ金額を出さない。
    *  .env には書かない (計器の表示にだけ使う)。既定価格は持たない (間違った金額は無いより悪い)。 */
   pricing?: Pricing;
@@ -53,6 +56,7 @@ export function loadAiProfiles(): AiModelProfile[] {
         // 前方互換: 2026-09-10 より前の登録には欄が無い = 未設定 (従来の挙動そのもの)。
         effort: typeof p.effort === "string" ? p.effort : "",
         maxTokens: typeof p.maxTokens === "string" ? p.maxTokens : "",
+        lenientSpeakers: p.lenientSpeakers === true, // 欄の無い登録 (2026-12-01 より前) は OFF
         pricing: readPricing(p.pricing),
         contextTokens: readContextTokens(p.contextTokens),
       }));
@@ -119,6 +123,7 @@ export function profileMatchesConfig(
     use_tools: boolean;
     effort?: string;
     max_tokens?: string;
+    lenient_speakers?: boolean;
   },
 ): boolean {
   return (
@@ -127,6 +132,7 @@ export function profileMatchesConfig(
     p.apiKey.trim() === cfg.api_key.trim() &&
     p.useTools === cfg.use_tools &&
     p.effort.trim() === (cfg.effort ?? "").trim() &&
-    p.maxTokens.trim() === (cfg.max_tokens ?? "").trim()
+    p.maxTokens.trim() === (cfg.max_tokens ?? "").trim() &&
+    p.lenientSpeakers === (cfg.lenient_speakers ?? false)
   );
 }

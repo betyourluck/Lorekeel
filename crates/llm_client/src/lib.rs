@@ -33,7 +33,7 @@ mod wire;
 pub use canonical::{Finish, ToolSpec, Usage};
 pub use usage::{ImageLedger, LlmLedger, LoggedUsageEvent, UsageEvent, UsageSink};
 pub use client::{CachePoint, CacheStat, ChatTurn, LlmClient};
-pub use config::{Effort, LlmConfig, Provider, ToolMode};
+pub use config::{flag_on, Effort, LlmConfig, Provider, ToolMode};
 pub use error::LlmError;
 pub use jev::{JevClient, JevConfig, JevResponse, NoulCriteria, NoulQuestion};
 pub use parse::strip_reasoning_blocks;
@@ -1297,6 +1297,21 @@ mod tests {
     /// **旧キーの `true` は自動判定を上書きしない** — あれは「tools を使う」の意味しか持たず
     /// 名前指定が通るかは言っていない。既存 .env が `LLM_USE_TOOLS=true` のまま Meta を指しても
     /// 正しく `Auto` に落ちる (受領者が設定を書き換えずに済む)。
+    /// 【spec 35 の逃げ道の欄】`LLM_LENIENT_SPEAKERS` は既定 OFF の真偽 — 肯定の語だけで ON、
+    /// 未設定・空・否定・誤記は OFF (誤記で黙って緩まない側に倒す)。`LlmConfig::new` も OFF。
+    #[test]
+    fn lenient_speakers_flag_is_off_unless_affirmed() {
+        use config::flag_on;
+        for v in ["true", "1", "yes", "on", " ON ", "True"] {
+            assert!(flag_on(Some(v)), "{v}");
+        }
+        for v in ["", "false", "0", "no", "off", "ture", "lenient"] {
+            assert!(!flag_on(Some(v)), "{v}");
+        }
+        assert!(!flag_on(None));
+        assert!(!LlmConfig::new("https://api.openai.com/v1", "k", "m").lenient_speakers);
+    }
+
     #[test]
     fn tool_mode_resolution_prefers_explicit_then_legacy_then_host() {
         use config::resolve_tool_mode as r;
