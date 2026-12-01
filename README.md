@@ -49,7 +49,7 @@ permission to load code from it. Apple Silicon only; there is no Intel build.
 live in the macOS Keychain. Delete them before uninstalling with **Settings → AI Model →
 Delete all saved API keys** (see [PRIVACY.md](PRIVACY.md#deleting-your-data)).
 
-After launching, go to **Settings → AI Model** and set the `base_url` / `model` / `api_key` for an OpenAI-compatible endpoint (a cloud LLM, or a local OpenAI-compatible server). Play scenario packages by adding a folder or fetching them from the distribution site.
+After launching, go to **Settings → AI Model** and set the `base_url` / `model` / `api_key` of the AI service you use. Anthropic, Gemini, OpenAI, and any OpenAI-compatible endpoint (a cloud service or a local server) work; the wire format is detected from the URL. Play scenario packages by adding a folder or fetching them from the distribution site.
 
 ## Design core — separation of powers
 
@@ -110,9 +110,10 @@ Lorekeel/
 │   │                    #   prompt caching, no-tools JSON fallback for cheap/local models
 │   └── harness/         # Turn loop, memoria_bridge, synopsis/chronicle (long-term memory), campaigns
 ├── app/                 # Tauri 2 + Vue 3 desktop app (save/load, immersion assets, i18n ja/en, 書庫)
+├── docs/                # Ledgers (docs/ledger/) and the authoring spec (docs/package_spec/)
 ├── packages/            # Distributable scenario packages
 ├── specs/               # Design specs (NN_*.md)
-└── CLAUDE.md            # Project ledger (architecture, north star, mandates)
+└── CLAUDE.md            # Project index (north star, architecture, mandates); details in docs/ledger/
 ```
 
 ## Privacy

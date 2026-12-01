@@ -49,7 +49,7 @@ brew install --cask betyourluck/tap/lorekeel
 macOS のキーチェーンに保存されているため）。キーはアンインストールの前に
 **設定 → AIモデル →「保存した API キーをすべて削除」** で消す（[PRIVACY_jp.md](PRIVACY_jp.md#データの削除) 参照）。
 
-起動後、**設定 → AIモデル** で OpenAI 互換エンドポイントの `base_url` / `model` / `api_key` を設定する（クラウド LLM またはローカルの OpenAI 互換サーバ）。シナリオパッケージはフォルダ追加または配布サイトから取得して遊ぶ。
+起動後、**設定 → AIモデル** で使う AI サービスの `base_url` / `model` / `api_key` を設定する。Anthropic・Gemini・OpenAI と、OpenAI 互換のエンドポイント（クラウドでもローカルのサーバでも）が使える。送り方は URL から自動で判定する。シナリオパッケージはフォルダ追加または配布サイトから取得して遊ぶ。
 
 ## 設計の核 — 三権分立
 
@@ -110,9 +110,10 @@ Lorekeel/
 │   │                    #   プロンプトキャッシュ・安い/ローカルモデル向け no-tools JSON フォールバック
 │   └── harness/         # ターンループ・memoria_bridge・あらすじ/経緯（長期記憶）・キャンペーン
 ├── app/                 # Tauri 2 + Vue 3 デスクトップアプリ（セーブ/ロード・没入アセット・i18n ja/en・書庫）
+├── docs/                # 台帳 (docs/ledger/) と作者向け仕様 (docs/package_spec/)
 ├── packages/            # 配布用シナリオパッケージ
 ├── specs/               # 設計スペック（NN_*.md）
-└── CLAUDE.md            # プロジェクト台帳（アーキテクチャ・北極星・掟）
+└── CLAUDE.md            # プロジェクトの索引（北極星・アーキテクチャ・掟）。詳細は docs/ledger/
 ```
 
 ## プライバシー

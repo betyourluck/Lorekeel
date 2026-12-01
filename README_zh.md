@@ -1,6 +1,6 @@
 [English](README.md) | [日本語](README_jp.md) | **中文**
 
-# <img src="images/lorekeel.png" alt="Lorekeel" width="32"> Outcasts Lorekeel（語り部）— 永不遗忘、永不矛盾的GM
+# <img src="images/lorekeel.png" alt="Lorekeel" width="32"> Outcasts Lorekeel — 永不遗忘、永不矛盾的GM
 
 以云端LLM为旁白、以**确定性的Rust引擎作为游戏状态的唯一真源**的TRPG游戏主持人。
 
@@ -47,9 +47,9 @@ brew install --cask betyourluck/tap/lorekeel
 密钥保存在 macOS 钥匙串中。请在卸载前于应用内 **Settings → AI Model → Delete all saved API keys**
 删除（参见 [PRIVACY.md](PRIVACY.md#deleting-your-data)）。
 
-启动后，前往 **设置 → AI 模型**，为 OpenAI 兼容端点（云端 LLM，或本地的 OpenAI 兼容服务器）设置 `base_url` / `model` / `api_key`。通过添加文件夹或从分发站点获取，即可游玩剧本包。
+启动后，前往应用内 **Settings → AI Model**，设置所用 AI 服务的 `base_url` / `model` / `api_key`。支持 Anthropic、Gemini、OpenAI 以及任何 OpenAI 兼容端点（云端服务或本地服务器），请求格式会根据 URL 自动判断。通过添加文件夹或从分发站点获取，即可游玩剧本包。
 
-## Design core — separation of powers
+## 设计核心——三权分立
 
 > **LLM 提出提案，引擎负责裁决，Memoria 负责记忆，剧本设定负责约束。**
 
@@ -108,9 +108,10 @@ Lorekeel/
 │   │                    #   提示词缓存、面向廉价/本地模型的无工具 JSON 回退
 │   └── harness/         # 回合循环、memoria_bridge、概要/编年史（长期记忆）、战役
 ├── app/                 # Tauri 2 + Vue 3 桌面应用（保存/加载、沉浸式素材、i18n ja/en、书库）
+├── docs/                # 台账 (docs/ledger/) 与作者规范 (docs/package_spec/)
 ├── packages/            # 可分发的场景包
 ├── specs/               # 设计规格（NN_*.md）
-└── CLAUDE.md            # 项目台账（架构、北极星、强制要求）
+└── CLAUDE.md            # 项目索引（北极星、架构、强制要求），详情见 docs/ledger/
 ```
 
 ## 隐私

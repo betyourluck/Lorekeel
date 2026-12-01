@@ -55,7 +55,7 @@ To play, Lorekeel sends a request to the AI service whose endpoint and key you e
 - what you type as your action
 - recent narration, a summary of earlier events, and any facts you have added
 
-The optional **synopsis model** receives the log of earlier turns so it can summarize them. The optional **AI editing** feature sends the package file you are editing, along with other files in the same package if the model reads them.
+The optional **synopsis model** receives the log of earlier turns so it can summarize them. The optional **AI editing** feature sends the package file you are editing, along with other files in the same package if the model reads them. **Building a package with AI** sends your request, the plan, and the files being written to the same editing model.
 
 These requests go directly from your computer to that provider. **The provider's own privacy policy and data-retention terms apply**, including whether it logs requests or uses them for training. Check them before you choose a provider.
 
@@ -65,8 +65,8 @@ These requests go directly from your computer to that provider. **The provider's
 |---|---|---|
 | Image generation (off by default) | OpenAI, Google Gemini, Meta, xAI, or a ComfyUI server you specify | A text prompt describing the scene (built from the recent narration, the location, and the characters present), plus up to three reference images from the package or that you added |
 | Jev consistency check (developer mode only, needs its own account and token) | Cloudflare Workers AI (TypeSafe Jev) | That turn's narration, the preceding narration, character profiles, inventories, and similar game data |
-| Text-to-speech (off by default) | Your operating system's voices, or an engine running on your own computer | The narration text. VOICEVOX, AivisSpeech, and OpenAI-compatible engines can only be reached at `localhost`. The built-in engine uses the voices your operating system or web engine provides; if you choose a voice that is delivered as an online service, its provider processes the text. |
-| Price table import (only when you press the button) | `betyourluck.github.io` | A request for the price table. Nothing about you or your game is sent. |
+| Text-to-speech (off by default) | Your operating system's voices, an engine running on your own computer, or an OpenAI-compatible speech server at the address you enter | The narration text. VOICEVOX and AivisSpeech can only be reached at `localhost`. The OpenAI-compatible engine is called from the application itself, so it reaches whatever address you enter (the default is `localhost`); if you point it at a server on another computer or on the internet, that server receives the text. The built-in engine uses the voices your operating system or web engine provides; if you choose a voice that is delivered as an online service, its provider processes the text. |
+| Price table import (only when you press the button) | `betyourluck.github.io` (the default address; you can change it in **Settings → AI Model**) | A request for the price table. Nothing about you or your game is sent. |
 
 ### To Outcasts servers
 
