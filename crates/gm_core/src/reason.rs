@@ -408,7 +408,7 @@ impl RejectReason {
             }
             RejectReason::SpeakerNotPresent { speaker, present } => {
                 let here = if present.is_empty() { "誰もいない".to_string() } else { present.join(", ") };
-                format!("{speaker} はこの場にいないので台詞を話せない (いまこの場にいる: {here}。台詞はこの中の人物の id で書け)")
+                format!("{speaker} はこの場にいないので台詞を話せない (いまこの場にいる: {here}。台詞はこの中の人物の id で書け。電話越しなど、この場にいない相手の言葉を伝えるなら、「」を使わず地の文に間接話法で書け)")
             }
             RejectReason::AmbiguousSpeaker { label, candidates } => {
                 format!("話者 '{label}' は {} のどれか判別できない (speaker には id を書け)", candidates.join(" / "))
@@ -541,7 +541,7 @@ impl RejectReason {
             }
             RejectReason::SpeakerNotPresent { speaker, present } => {
                 let here = if present.is_empty() { "nobody".to_string() } else { present.join(", ") };
-                format!("{speaker} is not here and cannot speak (present now: {here}; write lines with one of these ids)")
+                format!("{speaker} is not here and cannot speak (present now: {here}; write lines with one of these ids. To convey words from someone who is not here, such as over the phone, report them in prose as indirect speech, without quotation marks)")
             }
             RejectReason::AmbiguousSpeaker { label, candidates } => {
                 format!("speaker '{label}' could be any of {} (use the id as the speaker)", candidates.join(" / "))
@@ -574,5 +574,24 @@ mod tests {
         let z = RejectReason::DivideByZero { key: "gold".into() };
         assert!(z.localize(Lang::Ja).contains("ゼロ"));
         assert!(z.localize(Lang::En).contains("zero"));
+    }
+
+    /// spec 35「改訂: その場にいない相手の言葉」: 不在の話者の却下は、今いる人物で書き直す道だけでなく、
+    /// その場にいない相手 (電話越しなど) の言葉を「」なしの間接話法で地の文に書く道も示す。
+    /// 「」なしを言わないと、地の文の「」= 照合を素通りする穴 (D3) へ誘ってしまう。
+    #[test]
+    fn speaker_not_present_points_to_indirect_speech_without_quotes() {
+        let r = RejectReason::SpeakerNotPresent { speaker: "ui".into(), present: vec![] };
+        let ja = r.localize(Lang::Ja);
+        assert!(ja.contains("ui") && ja.contains("誰もいない"), "従来の中身は残す: {ja}");
+        assert!(ja.contains("電話越し"), "{ja}");
+        assert!(ja.contains("間接話法"), "{ja}");
+        assert!(ja.contains("「」を使わず"), "{ja}");
+
+        let en = r.localize(Lang::En);
+        assert!(en.contains("ui") && en.contains("nobody"), "{en}");
+        assert!(en.contains("phone"), "{en}");
+        assert!(en.contains("indirect speech"), "{en}");
+        assert!(en.contains("without quotation marks"), "{en}");
     }
 }

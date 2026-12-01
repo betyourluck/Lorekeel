@@ -35,8 +35,8 @@ PowerShell で repo の直下から。1 モデル 30 ターン (3 本 × 10 行)
 ./measure/spec35_phase_e/run.ps1 -Preset sakura               # さくら AI Engine Kimi-K2.6 (弱いモデル枠。2026-12-01 は見送り = 無料か安くなったら)
 ./measure/spec35_phase_e/run.ps1 -Preset sakura -Lenient      # 同じモデルで「台詞の話者を緩く扱う」を ON (逃げ道の効き目)
 ./measure/spec35_phase_e/run.ps1 -Preset sakura -NoTools      # ツールを送らない経路 (①の本命 = 文字列で返る率)
-./measure/spec35_phase_e/run.ps1 -Preset muse                 # Meta muse-spark-1.3
-./measure/spec35_phase_e/run.ps1 -Preset gpt6                 # OpenAI gpt-6-luna
+./measure/spec35_phase_e/run.ps1 -Preset muse                 # Meta muse-spark-1.3 (2026-12-02 に回し済み)
+./measure/spec35_phase_e/run.ps1 -Preset gpt6                 # OpenAI gpt-6-luna (2026-12-02 に回し済み)
 ./measure/spec35_phase_e/run.ps1 -Preset grok                 # xAI grok-4.7 (鍵は repo の .env。2026-12-01 に回し済み)
 ./measure/spec35_phase_e/run.ps1 -Preset gemini               # Google gemini-3.8-flash
 ./measure/spec35_phase_e/run.ps1 -Preset opus                 # Anthropic claude-opus-5-5 (最も高いので最後)
