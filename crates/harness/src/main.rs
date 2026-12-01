@@ -135,14 +135,16 @@ fn run_lint(paths: &[String]) -> Result<(), Box<dyn Error>> {
 /// あらすじ圧縮ジョブを実行する (spec 10)。成功 = complete / 失敗 = abandon (非致命 —
 /// あふれ契機は次ターン再計算、遷移契機は範囲凍結で同一リトライ)。
 /// 要約は SUMMARY_LLM_* の専用 client、無ければ GM の client を共用する。
+/// `language` は語りの言語 (spec 40。`prompt::narration_language` で解決済み)。
 async fn run_synopsis_job(
     summary_client: Option<&LlmClient>,
     gm_client: &LlmClient,
     synopsis: &mut harness::Synopsis,
     history: &[harness::TurnLog],
     job: &harness::SynopsisJob,
+    language: Lang,
 ) {
-    let req = synopsis.build_request(history, job);
+    let req = synopsis.build_request(history, job, language);
     let result = match summary_client {
         Some(s) => s.summarize(&req).await,
         None => gm_client.summarize(&req).await,
@@ -166,14 +168,21 @@ async fn print_epilogue(
     synopsis: &harness::Synopsis,
     history: &[harness::TurnLog],
     last_narration: &str,
+    lang: Lang,
 ) {
     let Some(goal) = scenario.reached_goal(state) else { return };
     if !goal.epilogue_prompt.as_deref().is_some_and(|p| !p.trim().is_empty()) {
         return;
     }
     println!("  （エピローグを紡いでいます…）");
-    let req =
-        harness::build_epilogue_request(scenario, goal, &synopsis.entries, history, last_narration);
+    let req = harness::build_epilogue_request(
+        scenario,
+        goal,
+        &synopsis.entries,
+        history,
+        last_narration,
+        lang,
+    );
     match harness::generate_epilogue(client, &req).await {
         Ok(text) => println!("\n―― エピローグ ――\n{}", text.replace("\\n", "\n")),
         Err(e) => eprintln!("[警告] エピローグ生成に失敗 (結末文で幕): {e}"),
@@ -918,6 +927,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                                             &mut synopsis,
                                             &history,
                                             &job,
+                                            harness::prompt::narration_language(&scenario, lang),
                                         )
                                         .await;
                                     }
@@ -954,7 +964,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                                     );
                                     print_epilogue(
                                         &client, &scenario, &state, &synopsis, &history,
-                                        last_display.as_str(),
+                                        last_display.as_str(), lang,
                                     )
                                     .await;
                                     break;
@@ -966,7 +976,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             println!("\n🎉 クリア。goal 到達 (turn {}).", state.turn);
                             print_epilogue(
                                 &client, &scenario, &state, &synopsis, &history,
-                                last_display.as_str(),
+                                last_display.as_str(), lang,
                             )
                             .await;
                             break;
@@ -978,7 +988,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 // 遷移ターンは上の分岐で continue/break 済みなのでここには来ない。
                 if let Some(job) = synopsis.next_job(&history) {
                     println!("  （あらすじをまとめています…）");
-                    run_synopsis_job(summary_client.as_ref(), &client, &mut synopsis, &history, &job)
+                    let language = harness::prompt::narration_language(&scenario, lang);
+                    run_synopsis_job(summary_client.as_ref(), &client, &mut synopsis, &history, &job, language)
                         .await;
                 }
             }

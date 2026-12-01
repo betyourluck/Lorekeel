@@ -859,9 +859,10 @@ locations:
         run_turn(&p2, &mut s2, &sc, "見回す", 3, Lang::Ja, &[], &[], &[], &[], &[], &[], &[])
             .await
             .unwrap();
+        // spec 40 以降は末尾に語りの言語の節が付く (それ以外は 1 バイトも足さない)。
         assert_eq!(
             p2.seen_messages(1)[0].content,
-            prompt::gm_system_prompt(&sc, false),
+            format!("{}\n\n{}", prompt::gm_system_prompt(&sc, false), prompt::narration_language_block(Lang::Ja)),
             "単騎の system は多人数機構の導入前と 1 バイトも変わらない"
         );
     }
@@ -2701,5 +2702,116 @@ triggers:
             s.contains("entity を省略") || s.contains("entity にその NPC"),
             "NPC 数値は entity 明示 (省略すると主人公に当たる) 旨を刷り込む"
         );
+    }
+
+    // ---- spec 40: 語りの言語 ----
+
+    /// 1 本目の system の最後のトップレベル節 (`# ` 見出しの後ろ全部)。
+    fn last_top_block(system: &str) -> &str {
+        system.rsplit("\n\n# ").next().unwrap_or("")
+    }
+
+    /// 1 ターン流して、提案者に渡った messages を返す。
+    async fn spec40_messages(sc: &Scenario, lang: Lang, party: &[prompt::PartyMember]) -> Vec<ChatMessage> {
+        let p = ScriptedProposer::new(vec![delta(vec![])]);
+        let mut s = fresh(sc);
+        run_turn(&p, &mut s, sc, "look around", 3, lang, &[], &[], &[], &[], &[], &[], party)
+            .await
+            .unwrap();
+        p.seen_messages(1)
+    }
+
+    /// locked_room に scenario の `language` を足したもの。
+    fn scenario_with_language(value: &str) -> Scenario {
+        Scenario::from_yaml(&format!("{LOCKED_ROOM}\nlanguage: {value}\n")).expect("language つきで読める")
+    }
+
+    /// 【spec 40 Q1 = C】無宣言なら UI の言語 (run_turn の `lang`) で語る。
+    /// 1 本目の system の**最後の節**が語りの言語で、その言語で書かれている。
+    #[tokio::test]
+    async fn spec40_undeclared_package_narrates_in_ui_language() {
+        let sc = scenario();
+        let en = spec40_messages(&sc, Lang::En, &[]).await;
+        let block = last_top_block(&en[0].content);
+        assert!(block.starts_with("Narration language"), "英語の UI → 英語の節で終わる: {block}");
+        assert!(block.contains("in English"), "{block}");
+        assert!(block.contains("summary"), "summary も同じ言語で書かせる: {block}");
+        assert!(block.contains("ids"), "id (speaker・ops) は書き換えさせない: {block}");
+
+        let ja = spec40_messages(&sc, Lang::Ja, &[]).await;
+        let block = last_top_block(&ja[0].content);
+        assert!(block.starts_with("語りの言語"), "日本語の UI → 日本語の節で終わる (日本語でも出す): {block}");
+        assert!(block.contains("日本語で書く"), "{block}");
+        assert!(block.contains("summary"), "{block}");
+    }
+
+    /// 【spec 40 Q1 = C】宣言があれば UI の言語より宣言が勝つ (ビートや名前と揃える)。
+    #[tokio::test]
+    async fn spec40_declared_language_beats_ui_language() {
+        let en = spec40_messages(&scenario_with_language("en"), Lang::Ja, &[]).await;
+        assert!(last_top_block(&en[0].content).starts_with("Narration language"), "language: en + 日本語の UI → 英語");
+
+        let ja = spec40_messages(&scenario_with_language("ja"), Lang::En, &[]).await;
+        assert!(last_top_block(&ja[0].content).starts_with("語りの言語"), "language: ja + 英語の UI → 日本語");
+    }
+
+    /// 【spec 40】package.yaml の `language` は全モジュールへ注入され、scenario の宣言を上書きする
+    /// (facts_policy / image_style と同じセッション単位)。無宣言なら scenario の宣言が残る。
+    #[tokio::test]
+    async fn spec40_package_language_is_injected_and_wins() {
+        let manifest: package::PackageManifest =
+            serde_yaml::from_str("entry: x\nlanguage: en\n").expect("manifest が読める");
+        let mut sc = scenario_with_language("ja");
+        package::inject_package(&mut sc, &manifest);
+        let msgs = spec40_messages(&sc, Lang::Ja, &[]).await;
+        assert!(last_top_block(&msgs[0].content).starts_with("Narration language"), "package の en が scenario の ja に勝つ");
+
+        let silent: package::PackageManifest = serde_yaml::from_str("entry: x\n").expect("manifest が読める");
+        let mut sc = scenario_with_language("en");
+        package::inject_package(&mut sc, &silent);
+        let msgs = spec40_messages(&sc, Lang::Ja, &[]).await;
+        assert!(last_top_block(&msgs[0].content).starts_with("Narration language"), "package が無宣言なら scenario の宣言が残る");
+    }
+
+    /// 【spec 40 Q2 = (i)】節は 1 本目の system だけに 1 度出る (毎ターンの user には出さない)。
+    /// 多人数の `party_note` より後ろ = system の末尾。2 ターン続けても system は byte 一致 (キャッシュ)。
+    #[tokio::test]
+    async fn spec40_language_block_is_stable_and_last_in_first_system() {
+        let sc = scenario();
+        let party = vec![
+            prompt::PartyMember { entity: "player".into(), name: "Akira".into() },
+            prompt::PartyMember { entity: "alice".into(), name: "Yui".into() },
+        ];
+        let msgs = spec40_messages(&sc, Lang::En, &party).await;
+        let system = &msgs[0].content;
+        let party_at = system.find("# 多人数プレイ").expect("多人数の節");
+        let lang_at = system.find("# Narration language").expect("語りの言語の節");
+        assert!(party_at < lang_at, "語りの言語は party_note より後ろ (system の末尾)");
+        let all: String = msgs.iter().map(|m| m.content.as_str()).collect::<Vec<_>>().join("\n");
+        assert_eq!(all.matches("Narration language").count(), 1, "1 度だけ (user には出さない)");
+
+        // 2 ターン目も 1 本目の system は byte 一致。
+        let p = ScriptedProposer::new(vec![delta(vec![]), delta(vec![])]);
+        let mut s = fresh(&sc);
+        for _ in 0..2 {
+            run_turn(&p, &mut s, &sc, "look around", 3, Lang::En, &[], &[], &[], &[], &[], &[], &[])
+                .await
+                .unwrap();
+        }
+        assert_eq!(p.seen_messages(1)[0].content, p.seen_messages(2)[0].content, "system はターンをまたいで不変");
+    }
+
+    /// 【spec 40 Q3 = ja | en】閉じた値。scenario の宣言の綴り誤りは読み込みエラーで、
+    /// serde が取りうる値を名指しする。正しい宣言は未知キー lint に鳴らない。
+    #[test]
+    fn spec40_language_is_a_closed_value() {
+        let err = Scenario::from_yaml(&format!("{LOCKED_ROOM}\nlanguage: english\n"))
+            .expect_err("english は取りうる値でない");
+        let msg = err.to_string();
+        assert!(msg.contains("english") && msg.contains("ja") && msg.contains("en"), "{msg}");
+
+        let src = format!("{LOCKED_ROOM}\nlanguage: en\n");
+        let warns = gm_core::unknown_key_lints(&src);
+        assert!(!warns.iter().any(|w| w.contains("language")), "language は既知キー: {warns:?}");
     }
 }

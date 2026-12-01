@@ -390,6 +390,8 @@ pub enum RetryCause {
 /// `party` は多人数プレイの参加者 (spec 23 Phase B)。2 人以上なら GM_SYSTEM の末尾に
 /// 多人数接地 ([`prompt::party_note`]) を足す — 単騎 (空/1 人) では 1 バイトも変わらない
 /// (安定プレフィックス不変)。party はセッション中不変なのでキャッシュも保たれる。
+/// `lang` は却下理由の言語であり、無宣言のパッケージの**語りの言語**でもある (spec 40: scenario の
+/// `language` が勝つ。解決した言語の節を 1 本目の system の末尾に置く)。
 #[allow(clippy::too_many_arguments)]
 pub async fn run_turn<P: DeltaProposer>(
     proposer: &P,
@@ -417,6 +419,10 @@ pub async fn run_turn<P: DeltaProposer>(
         system.push_str("\n\n");
         system.push_str(&party_block);
     }
+    // spec 40: 語りの言語 (scenario の宣言 > UI の言語) を system の**末尾**に。セッション中は
+    // 不変なので安定プレフィックスのまま (毎ターンの user には出さない)。
+    system.push_str("\n\n");
+    system.push_str(prompt::narration_language_block(prompt::narration_language(scenario, lang)));
     let mut messages = vec![
         // dev モード (LOREKEEL_DEV_MODE) なら DEV_META を先頭に足す (env 直読み、signature 不変)。
         ChatMessage::system(system),

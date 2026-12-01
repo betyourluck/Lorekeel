@@ -32,7 +32,10 @@ use crate::views::{
 /// 規約違反等で永遠にあらすじが作られない事態を可視化する)。
 pub(crate) async fn run_synopsis_job(app: &tauri::AppHandle, sess: &mut GameSession, job: &SynopsisJob) {
     use tauri::Emitter;
-    let req = sess.synopsis.build_request(&sess.history, job);
+    // spec 40: あらすじも語りの言語で (scenario の宣言 > UI の言語)。遷移の締めでは
+    // 呼び出し側が scenario を差し替える前に呼ぶので、遷移元モジュールの宣言になる。
+    let language = harness::prompt::narration_language(&sess.scenario, sess.lang);
+    let req = sess.synopsis.build_request(&sess.history, job, language);
     let result = match &sess.summarizer {
         Some(s) => s.summarize(&req).await,
         None => sess.client.summarize(&req).await,
@@ -640,6 +643,7 @@ pub(crate) async fn do_play_turn(
                     &sess.synopsis.entries,
                     &sess.history,
                     sess.last_narration(),
+                    sess.lang,
                 );
                 let _ = app.emit("epilogue-writing", ());
                 let sink = Some(app.state::<UsageState>().sink());
@@ -805,6 +809,7 @@ mod tests {
             synopsis: vec![],
             chronicle: vec![],
             last_narration: String::new(),
+            language: gm_core::Lang::Ja,
         };
 
         let text = super::write_epilogue(&gm, Some(sink), &req).await.expect("エピローグが返る");

@@ -17,6 +17,7 @@
 //! summary + 機械タグ (spec 08-B の engine 事実) に接地し、発明禁止を指示する
 //! ([`SynopsisRequest::system_prompt`])。
 
+use gm_core::Lang;
 use serde::{Deserialize, Serialize};
 
 use crate::error::HarnessError;
@@ -209,12 +210,14 @@ impl Synopsis {
         });
     }
 
-    /// ジョブから要約リクエストを組む (機械タグ接地 + 前章 tail)。
-    pub fn build_request(&self, history: &[TurnLog], job: &SynopsisJob) -> SynopsisRequest {
+    /// ジョブから要約リクエストを組む (機械タグ接地 + 前章 tail)。`language` は語りの言語
+    /// (spec 40。呼び出し側が [`crate::prompt::narration_language`] で解決したもの)。
+    pub fn build_request(&self, history: &[TurnLog], job: &SynopsisJob, language: Lang) -> SynopsisRequest {
         SynopsisRequest {
             title: job.title.clone(),
             lines: self.logs_in(history, job).iter().map(|l| grounded_line(l)).collect(),
             prev_tail: self.entries.last().map(|e| tail_of(&e.text)).unwrap_or_default(),
+            language,
         }
     }
 }
@@ -231,6 +234,8 @@ pub struct SynopsisRequest {
     pub lines: Vec<String>,
     /// 直前 segment の末尾 1〜2 文 (文体接続のみ。空なら最初の章)。
     pub prev_tail: String,
+    /// 書く言語 (spec 40 = 語りの言語)。
+    pub language: Lang,
 }
 
 impl SynopsisRequest {
@@ -243,7 +248,9 @@ impl SynopsisRequest {
              - 記録に無い新事実を発明しない。解釈や推測を書かない。\n\
              - 固有名 (人物・場所・アイテム) は記録の表記のまま使う。\n\
              - 「前章の末尾」は文体の接続のみに参照し、事実の出典として使わない。\n\
-             - 出力はあらすじ本文のみ (前置き・見出し・箇条書きを付けない)。"
+             - 出力はあらすじ本文のみ (前置き・見出し・箇条書きを付けない)。\n\
+             {}",
+            crate::prompt::prose_language_rule(self.language)
         )
     }
 
@@ -618,7 +625,7 @@ pending_transition:
             trigger: SynopsisTrigger::Transition,
         };
 
-        let req = syn.build_request(&history, &job);
+        let req = syn.build_request(&history, &job, Lang::Ja);
         assert_eq!(req.lines.len(), 2, "範囲は inclusive [4,5] (T3 は入らない)");
         assert!(req.lines[0].contains("場所:shrine"), "location 接地: {}", req.lines[0]);
         assert!(req.lines[0].contains("同席:alice"), "present 接地");
@@ -636,6 +643,23 @@ pending_transition:
         assert!(user.contains("事実の出典にしない"), "tail 節にも限定を明記");
     }
 
+    /// 【spec 40 Q4】あらすじも語りの言語で書かせる (規律の最後の 1 行、その言語で)。
+    #[test]
+    fn synopsis_system_states_the_language() {
+        let req = |language| SynopsisRequest {
+            title: "Chapter".into(),
+            lines: vec!["T1 player \"look\" -> arrived".into()],
+            prev_tail: String::new(),
+            language,
+        };
+        let en = req(Lang::En).system_prompt();
+        assert!(en.trim_end().ends_with(crate::prompt::prose_language_rule(Lang::En)), "{en}");
+        assert!(en.contains("in English"), "{en}");
+        let ja = req(Lang::Ja).system_prompt();
+        assert!(ja.trim_end().ends_with(crate::prompt::prose_language_rule(Lang::Ja)), "{ja}");
+        assert!(ja.contains("日本語で書く"), "{ja}");
+    }
+
     /// 【Phase B: リクエスト形状】要約はプレーン生成 — system (規律) + user (章題・記録) の
     /// 2 メッセージだけで、tools/schema を使わない (no-tools サーバでもそのまま動く)。
     #[test]
@@ -644,6 +668,7 @@ pending_transition:
             title: "村の章".into(),
             lines: vec!["T1 プレイヤー「見回す」→ 村に着いた".into()],
             prev_tail: String::new(),
+            language: Lang::Ja,
         };
         let msgs = summarize_messages(&req);
         assert_eq!(msgs.len(), 2, "system + user のみ");

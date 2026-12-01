@@ -6,6 +6,7 @@ description: 消息を絶った蒐集家の洋館を訪ねる、ひと晩の探�
 author: Lorekeel
 version: "0.2"
 entry: scenarios/main.yaml
+language: ja
 world: |
   1920 年代風の湖畔の田舎町。電灯はまだ心許なく、夜は深い。
   合理で説明のつかないものを見た者は、正気を少しずつ失っていく。
