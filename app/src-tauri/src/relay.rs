@@ -8,7 +8,7 @@
 //! (サーバ側の契約は outcast `specs/30_kataribe_package_relay.md` / C-019)。
 //!
 //! ここに置くのは Tauri 非依存の部分だけ (zip 化・形式検査) = `cargo test` で回せる。
-//! HTTP と置き場の解決は [`crate::lib`] 側のコマンド。
+//! HTTP と置き場の解決は [`crate::commands::relay`] 側のコマンド。
 
 use std::fs::File;
 use std::io::BufWriter;

@@ -112,6 +112,7 @@ cargo run -p harness --bin play -- spec-vocab / spec-assemble           # 作者
 ## 運用の要点
 
 - **データの場所**（Windows）: `%APPDATA%\jp.lorekeel.app\` — `saves/`（パッケージパスの FNV 16 桁）・`packages/`・`logs/usage.jsonl`（利用量、1 リクエスト 1 行）・`logs/build.jsonl`（組み立て）・`.env`（非秘密の設定）・`settings.json`（localStorage の写し）。API キーは OS の資格情報ストア（サービス名 `jp.lorekeel.app`）。
+- **コードの置き場**（2026-12-01 に分割）: gm_core の裁定は `engine/`（adjudicate / apply / contest / decision、テストは `engine/tests/` の主題別）・app backend の command は `src/commands/` の領域別（view DTO は `views.rs`）・設定画面は `components/settings/`。古い記録の `engine.rs` / `lib.rs:NNNN` / `SettingsDialog.vue` の読み替えは status.md「巨大ファイルの分割」。
 - **作者向け仕様**: 正本は `docs/package_spec/`（断片 + `index.yaml`、Gate と op の表は型から生成）。サイト版 `docs/package_spec.md` は `play spec-assemble` の連結で、鮮度はテストが固定（`UPDATE_PACKAGE_SPEC=1` で作り直す）。
 - **リリース**（版ごとの記録と細部は `docs/ledger/releases.md`）: タグ push はユーザー → CI 3 OS → ノートを英 → 日で当てて publish → cask → winget。
   - publish の前に `gh api repos/betyourluck/Lorekeel/releases` で**同じタグの draft が 1 つ・アセット 7 本**かを数える（`gh release view` は 1 件しか返さない。v0.7.7 で draft が 2 つできた）。

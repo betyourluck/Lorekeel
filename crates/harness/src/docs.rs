@@ -22,7 +22,7 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-/// 抽出対象。**型の定義があるファイルだけ**を焼く (engine.rs のような実装本体は要らない)。
+/// 抽出対象。**型の定義があるファイルだけ**を焼く (engine/ のような実装本体は要らない)。
 const SOURCES: &[&str] = &[
     include_str!("../../gm_core/src/spine.rs"),
     include_str!("../../gm_core/src/state.rs"),

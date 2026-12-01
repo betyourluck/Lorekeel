@@ -503,7 +503,7 @@ export const DEFAULT_SITE_URL = "https://lorekeel.outcasts.jp";
  *
  * 既定を新ホストへ替えた以上、旧ホストから取得したパッケージ (出所メタの `site_url` が旧名)
  * を持つ人が新既定に載ると、**「取得済み」判定が外れて同じ配布物を `_2` で二重に据える**。
- * 更新照会側の同名の表は backend (`app/src-tauri/src/lib.rs` の `ARCHIVE_ALIASES`) にあり、
+ * 更新照会側の同名の表は backend (`app/src-tauri/src/commands/site.rs` の `ARCHIVE_ALIASES`) にあり、
  * **増やすときは両方触ること** (deployment の事実なので型からは導けない)。
  */
 const ARCHIVE_ALIASES = ["https://kataribe.outcasts.jp", "https://lorekeel.outcasts.jp"];

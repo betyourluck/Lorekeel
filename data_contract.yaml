@@ -438,7 +438,7 @@ DesktopUi:                          # 経緯 = docs/ledger/data_contract_history
   state:    "GameSession (正本 state・scenario・lore・client・還流の持ち越し・chronicle・lang・パッケージと campaign・セーブ先・あらすじ・既成事実・卓 ほか) を Mutex<Option<_>> (SharedSession) で manage。new_game と restore_session (再開・ロード) が丸ごと作り直す"
   command_new_game: "new_game(package_path?, lang?) -> GameView。パッケージ (単発 / campaign-entry) を開き、lore・client・初期 state を作って session に格納し、開幕 view を返す"
   command_play_turn: "play_turn(action) -> TurnView。session を lock し do_play_turn (多人数の play_party_turn と同じ実体) → run_turn に持ち越し (pending_lore 等) を注入 → 受理なら発火 recall を pending_lore に詰め直す → view を返す。CLI ループの GUI 版。却下・LLM の失敗では pending_lore / pending_checks に触れない"
-  view_dto: "frontend 用 serde DTO (正は app/src-tauri/src/lib.rs の struct)。GameView = 開幕・再開 / TurnView = 1 ターンの結果 / StateView / BeatView / RollView / CheckView / MapView / SegmentView ほか。アセット欄は不透明 ID (解決は resolve_asset_path)"
+  view_dto: "frontend 用 serde DTO (正は app/src-tauri/src/views.rs の struct。MapView は map_view.rs、command 固有の返りは commands/ の各ファイル)。GameView = 開幕・再開 / TurnView = 1 ターンの結果 / StateView / BeatView / RollView / CheckView / MapView / SegmentView ほか。アセット欄は不透明 ID (解決は resolve_asset_path)"
   narration_norm: "view 返却前に narration の文字どおりの改行エスケープ (バックスラッシュ + n) を実改行へ正規化 (#16)。提示層の責務、正本は触らない"
   i18n:     "却下理由は session.lang で localize 済みの文字列にして返す (frontend は素の文字列を描画)。lang = new_game / resume の lang 引数 (設定の言語タブ) > LOREKEEL_LANG (旧 KATARIBE_LANG も可) > 日本語"
   frontend: "app/src (Vue3 + Pinia)。store game.ts がターン系の command を transport (GameTransport) 越しに叩き、会話ログ + 行動入力 + 右ペイン (縦タブ = 進行 / マップ / あらすじ / 既成事実、Ctrl+1..4。編集モード中は ファイル) を描画。暖炉テーマ (Tailwind・ライト / ダーク)"

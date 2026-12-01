@@ -1,4 +1,4 @@
-// backend (app/src-tauri/src/lib.rs) の view DTO のミラー。
+// backend (app/src-tauri/src/views.rs ほか、command 固有の返りは src/commands/) の view DTO のミラー。
 // 状態の真実は backend が握る。これは描画用スナップショットの型。
 
 export interface StatView {
