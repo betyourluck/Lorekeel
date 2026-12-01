@@ -719,6 +719,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 // 筋書きの出来事なので、経緯ログと継続文脈の両方へ併記する。
                 let beats = resolve_recall(&lore, &fired);
                 let beat_texts: Vec<String> = beats.iter().map(|b| b.narration.clone()).collect();
+                // spec 41: プレイヤーに見せた場面 (memoria の mode: scene) は「見せた」側の経路へ
+                // (継続文脈 + 経緯ログ)。GM にだけ渡す背景 (hint) は下で pending_lore に積む。
+                let scene_texts = harness::scene_texts(&beats);
                 // 経緯ログに積む (GM の summary、無ければ narration 冒頭へ fallback。
                 // tags/checks は engine 事実の機械タグ = retrieval の接地、spec 08-B)。
                 history.push(harness::chronicle_entry(
@@ -727,6 +730,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     &summary,
                     &narration,
                     &beat_texts,
+                    &scene_texts,
                     &tags,
                     &checks,
                 ));
@@ -734,10 +738,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 harness::push_recent_narration(
                     &mut recent_narrations,
                     // spec 35: GM への還流は id つきの書式 (段の形で思い出させる)。
-                    harness::carryover_narration(&gm_narration, &beat_texts, &checks),
+                    harness::carryover_narration(&gm_narration, &beat_texts, &scene_texts, &checks),
                     recent_limit,
                 );
-                last_display = harness::carryover_narration(&narration, &beat_texts, &checks);
+                last_display = harness::carryover_narration(&narration, &beat_texts, &scene_texts, &checks);
                 for r in &rolls {
                     let mark = if r.success { "成功" } else { "失敗" };
                     println!("  🎲 1d{} = {} (DC {}) → {mark}", r.sides, r.result, r.dc);
@@ -812,15 +816,25 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             if !r.narration.is_empty() {
                                 println!("    {}", r.narration);
                             }
-                            for beat in resolve_recall(&lore, &r.fired) {
-                                println!("  ✦ {}", beat.narration);
+                            let fired_beats = resolve_recall(&lore, &r.fired);
+                            for beat in &fired_beats {
+                                for l in beat_lines(beat) {
+                                    println!("{l}");
+                                }
                             }
+                            carry_fired_lore(
+                                &fired_beats,
+                                &mut pending_lore,
+                                &mut recent_narrations,
+                                &mut last_display,
+                                &mut history,
+                            );
                             if let Some(end) = r.ended {
                                 let digest = harness::contest_digest(&end);
                                 println!("  [{digest}]");
-                                harness::extend_last_narration(&mut recent_narrations, std::slice::from_ref(&digest), &[]);
+                                harness::extend_last_narration(&mut recent_narrations, std::slice::from_ref(&digest), &[], &[]);
                                 let mut shown = vec![std::mem::take(&mut last_display)];
-                                harness::extend_last_narration(&mut shown, std::slice::from_ref(&digest), &[]);
+                                harness::extend_last_narration(&mut shown, std::slice::from_ref(&digest), &[], &[]);
                                 last_display = shown.pop().unwrap_or_default();
                                 if let Some(h) = history.last_mut() {
                                     h.summary.push_str(&format!("／{digest}"));
@@ -842,9 +856,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             if !r.check.narration.is_empty() {
                                 println!("  {}", r.check.narration);
                             }
-                            for b in resolve_recall(&lore, &r.fired) {
-                                println!("  ✦ {}", b.narration);
+                            let fired_beats = resolve_recall(&lore, &r.fired);
+                            for beat in &fired_beats {
+                                for l in beat_lines(beat) {
+                                    println!("{l}");
+                                }
                             }
+                            carry_fired_lore(
+                                &fired_beats,
+                                &mut pending_lore,
+                                &mut recent_narrations,
+                                &mut last_display,
+                                &mut history,
+                            );
                             // 凍結行を最終結果で差し替え (pending は還流されないため)。
                             if let Some(slot) = pending_checks.iter_mut().find(|c| c.pending) {
                                 *slot = r.check;
@@ -855,12 +879,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 }
                 // 反応ビート (Phase C) + memoria_bridge: 発火点で伏線を recall して語りに注入。
                 for beat in beats {
-                    println!("  ✦ {}", beat.narration);
+                    for l in beat_lines(&beat) {
+                        println!("{l}");
+                    }
                     for frag in &beat.recalled {
-                        // 伏線 (不変 lore) を「思い出した記憶」として差し込む。
-                        println!("    ┊ {}", frag.text.trim().replace('\n', "\n    ┊ "));
-                        // 次ターンの語りに織り込ませるため持ち越す。
-                        pending_lore.push(frag.clone());
+                        // GM にだけ渡す背景 (hint) を次ターンの語りに織り込ませるため持ち越す。
+                        // 場面 (scene) は表示済みで、上の継続文脈と経緯ログに入れてある (spec 41)。
+                        if frag.mode == harness::LoreMode::Hint {
+                            pending_lore.push(frag.clone());
+                        }
                     }
                 }
                 // 核心的未知の計測: 何回の再生成で合法な ops に収束したか + なぜ却下されたか。
@@ -1000,6 +1027,45 @@ async fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// 発火ビート 1 件の表示行 (spec 41)。`✦` = ビート本文、`│` = プレイヤーに見せる場面
+/// (memoria の `mode: scene`)、`┊` = GM にだけ渡す背景 (`mode: hint`。作者の確認用に CLI では見せる —
+/// アプリは ◈ に畳む)。`measure/spec35_phase_e/report.py` がこの行頭の印で読み分ける。
+fn beat_lines(beat: &harness::FiredBeat) -> Vec<String> {
+    let mut lines = vec![format!("  ✦ {}", beat.narration)];
+    for frag in &beat.recalled {
+        let mark = match frag.mode {
+            harness::LoreMode::Scene => "    │ ",
+            harness::LoreMode::Hint => "    ┊ ",
+        };
+        lines.push(format!("{mark}{}", frag.text.trim().replace('\n', &format!("\n{mark}"))));
+    }
+    lines
+}
+
+/// 判定の帰結 (対決の 1 交換・決断) から連鎖した発火の伏線を、ターン本体の発火と同じ経路へ回す
+/// (spec 41。アプリの `commands/dice.rs` と同じ)。hint は次のターンの `pending_lore` へ、scene は
+/// 直前の語り (GM への継続文脈と表示) と経緯ログの最後の行へ継ぎ足す。
+fn carry_fired_lore(
+    beats: &[harness::FiredBeat],
+    pending_lore: &mut Vec<harness::MemoryFragment>,
+    recent_narrations: &mut Vec<String>,
+    last_display: &mut String,
+    history: &mut [harness::TurnLog],
+) {
+    pending_lore.extend(harness::hint_fragments(beats));
+    let scenes = harness::scene_texts(beats);
+    if scenes.is_empty() {
+        return;
+    }
+    harness::extend_last_narration(recent_narrations, &[], &scenes, &[]);
+    let mut shown = vec![std::mem::take(last_display)];
+    harness::extend_last_narration(&mut shown, &[], &scenes, &[]);
+    *last_display = shown.pop().unwrap_or_default();
+    if let Some(h) = history.last_mut() {
+        h.summary.push_str(&harness::scene_summary(&scenes));
+    }
+}
+
 fn inventory(state: &GameState) -> String {
     if state.inventory.values().all(|s| s.is_empty()) {
         "なし".to_string()
@@ -1043,6 +1109,35 @@ fn stats_line(state: &GameState, scenario: &Scenario) -> String {
 
 #[cfg(test)]
 mod carryover_tests {
+    use super::beat_lines;
+
+    /// spec 41: CLI の表示で、見せる場面 (scene) と GM にだけ渡す背景 (hint) の行頭の印を分ける
+    /// (report.py と読み物がこの印で読み分ける。E-2 は両方が `┊` で、背景まで二度出しに見えた)。
+    #[test]
+    fn beat_lines_mark_scene_and_hint_apart() {
+        let frag = |text: &str, mode| harness::MemoryFragment { id: "x".into(), tags: vec![], text: text.into(), mode };
+        let beat = harness::FiredBeat {
+            id: "t".into(),
+            narration: "るか「…」".into(),
+            recalled: vec![
+                frag("——昔から、そうだった。\n今日、ありがと", harness::LoreMode::Scene),
+                frag("背景の一節", harness::LoreMode::Hint),
+            ],
+            image: None,
+            image_mode: None,
+            image_hold: None,
+            sound: None,
+        };
+        assert_eq!(
+            beat_lines(&beat),
+            vec![
+                "  ✦ るか「…」".to_string(),
+                "    │ ——昔から、そうだった。\n    │ 今日、ありがと".to_string(),
+                "    ┊ 背景の一節".to_string(),
+            ]
+        );
+    }
+
     /// 【一度きりの持ち越しは受理されたときだけ入れ替える (2026-11-24)】アプリの
     /// `one_turn_carryovers_survive_a_rejected_turn` の CLI 版。想起した伏線と直前の判定の結果を
     /// run_turn の直後 (結果を見る前) に空にしていたので、却下か LLM の失敗で終わったターンで

@@ -196,6 +196,15 @@ function statRollFinal(sr: StatRollView): number {
         :data-theme="game.beatBgOpacity > 0 ? 'dark' : null"
       >
         <p v-if="entry.narration.trim()" class="text-ember" :style="{ textShadow: game.narrationStyle.textShadow ?? '' }">✦ {{ entry.narration }}</p>
+        <!-- 想起された場面 (memoria の mode: scene、spec 41) — プレイヤーに読ませる本文なので畳まない -->
+        <p
+          v-for="(scene, j) in entry.scenes ?? []"
+          :key="`scene-${j}`"
+          class="beat-scene whitespace-pre-wrap leading-relaxed text-parchment/90 pl-3 border-l border-ember/40"
+          :style="{ textShadow: game.narrationStyle.textShadow ?? '' }"
+        >
+          {{ scene }}
+        </p>
         <!-- 想起された伏線 (memoria) — 既定で畳む。次ターンに GM が語りへ織り込むので、生表示はメタ/ネタバレ気味 -->
         <template v-if="entry.recalled.length">
           <button

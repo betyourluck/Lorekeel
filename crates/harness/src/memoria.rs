@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::HarnessError;
 
 /// 不変の authored lore 断片 (伏線・キャラ性格)。**可変世界状態は持てない** —
-/// フィールドは `id`(recall キー) / `tags`(別名キー) / `text`(語りに注入する本文) のみ。
+/// フィールドは `id`(recall キー) / `tags`(別名キー) / `text`(本文) / `mode`(本文の役割) のみ。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryFragment {
     /// recall の主キー。`memoria/*.yaml` のファイル名 (拡張子なし)。loader が充填する。
@@ -35,8 +35,50 @@ pub struct MemoryFragment {
     /// recall の別名キー (semantic surface)。cue がこのいずれかに一致すれば hit。
     #[serde(default)]
     pub tags: Vec<String>,
-    /// 語りに注入する伏線/性格の本文。
+    /// 伏線/性格の本文。`mode` が hint なら GM が語りに織り込む素材、scene ならプレイヤーに見せる場面。
     pub text: String,
+    /// 本文の役割 (spec 41)。省略 = hint (GM にだけ渡す背景)。scene = 発火時にプレイヤーへそのまま見せる場面で、GM は読まれた前提で続きを語る。
+    #[serde(default)]
+    pub mode: LoreMode,
+}
+
+/// 伏線の本文の役割 (spec 41)。1 つの本文に「プレイヤーに見せた」と「GM が語れ」の 2 役を
+/// 持たせない — 作者が断片ごとに宣言する (E-2 で、見せた本文を次のターンに全モデルが語り直した)。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoreMode {
+    /// GM にだけ渡す背景 (既定)。次のターンに「いま思い出された記憶」として、引用せずほのめかす素材になる。アプリは ◈ に畳む。
+    #[default]
+    Hint,
+    /// プレイヤーに読ませる場面 (回想・裏側のエピソード・他人の内心)。発火時にそのまま表示し、GM には「表示済み・語り直すな・主人公は居合わせなかった中身を知らない」として渡す。
+    Scene,
+}
+
+impl FiredBeat {
+    /// この発火で想起された伏線のうち、プレイヤーに見せる場面 (`mode: scene`) の本文。
+    pub fn scenes(&self) -> Vec<String> {
+        self.recalled
+            .iter()
+            .filter(|f| f.mode == LoreMode::Scene)
+            .map(|f| f.text.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect()
+    }
+
+    /// この発火で想起された伏線のうち、GM にだけ渡す背景 (`mode: hint`)。
+    pub fn hints(&self) -> Vec<MemoryFragment> {
+        self.recalled.iter().filter(|f| f.mode == LoreMode::Hint).cloned().collect()
+    }
+}
+
+/// 発火列から、プレイヤーに見せた場面 (`mode: scene`) の本文を発火順に集める。
+pub fn scene_texts(beats: &[FiredBeat]) -> Vec<String> {
+    beats.iter().flat_map(FiredBeat::scenes).collect()
+}
+
+/// 発火列から、次のターンの GM に渡す背景 (`mode: hint`) を発火順に集める (`pending_lore` の素)。
+pub fn hint_fragments(beats: &[FiredBeat]) -> Vec<MemoryFragment> {
+    beats.iter().flat_map(FiredBeat::hints).collect()
 }
 
 /// 伏線・キャラ性格の recall の抽象。**可変状態は recall できない** ([`MemoryFragment`] のみ返す)。
@@ -303,11 +345,13 @@ mod tests {
                 id: "childhood_promise".into(),
                 tags: vec!["約束".into(), "幼少期".into()],
                 text: "幼い二人は、丘の上の古い樫の木の下で「いつか必ず戻る」と指切りをした。".into(),
+                mode: LoreMode::Hint,
             },
             MemoryFragment {
                 id: "alice_sweet_tooth".into(),
                 tags: vec!["性格".into()],
                 text: "アリスは甘いものに目がなく、緊張すると蜂蜜飴を舐める癖がある。".into(),
+                mode: LoreMode::Hint,
             },
         ])
     }
@@ -368,11 +412,13 @@ mod tests {
                 tags: vec!["メスの配偶者選択".into()],
                 text: "原始社会におけるメスの配偶者選択の本能。強い保護能力と資源獲得能力を持つオスを選ぶ。"
                     .into(),
+                mode: LoreMode::Hint,
             },
             MemoryFragment {
                 id: "male_instinct".into(),
                 tags: vec!["オスの配偶者選択".into()],
                 text: "原始社会におけるオスの配偶者選択の本能。若さと健康を示すメスを選ぶ。".into(),
+                mode: LoreMode::Hint,
             },
         ]);
         let got = store.recall("メスの配偶者選択");
@@ -425,6 +471,42 @@ mod tests {
         let beats = resolve_recall(&store(), &[f]);
         assert_eq!(beats[0].sound.as_deref(), Some("rockfall.ogg"), "SE を passthrough");
         assert_eq!(beats[0].image.as_deref(), Some("rockfall.svg"), "CG も passthrough");
+    }
+
+    /// 【spec 41 役割の宣言】`mode` は省略で hint (今までの意味 = GM が織り込む背景)、`scene` を読め、
+    /// 未知の値は読み込みで落ちる (黙って hint に倒すと、作者の「見せる」宣言が消える)。
+    #[test]
+    fn lore_mode_defaults_to_hint_and_reads_scene() {
+        let f: MemoryFragment = serde_yaml::from_str("text: 背景").unwrap();
+        assert_eq!(f.mode, LoreMode::Hint, "省略は hint (後方互換)");
+        let f: MemoryFragment = serde_yaml::from_str("mode: scene\ntext: 場面").unwrap();
+        assert_eq!(f.mode, LoreMode::Scene);
+        let f: MemoryFragment = serde_yaml::from_str("mode: hint\ntext: 背景").unwrap();
+        assert_eq!(f.mode, LoreMode::Hint);
+        assert!(serde_yaml::from_str::<MemoryFragment>("mode: show\ntext: x").is_err(), "未知の値は落ちる");
+    }
+
+    /// 【spec 41 振り分け】1 回の発火で想起された伏線を、見せる場面 (scene) と GM にだけ渡す背景 (hint)
+    /// に分ける。発火順を保ち、scene の本文は前後の空白を落とす。
+    #[test]
+    fn fired_beats_split_scenes_and_hints() {
+        let frag = |id: &str, text: &str, mode| MemoryFragment { id: id.into(), tags: vec![], text: text.into(), mode };
+        let beat = |recalled| FiredBeat {
+            id: "t".into(),
+            narration: "るか「…」".into(),
+            recalled,
+            image: None,
+            image_mode: None,
+            image_hold: None,
+            sound: None,
+        };
+        let beats = vec![
+            beat(vec![frag("a", "  ——昔から、そうだった。\n", LoreMode::Scene), frag("b", "背景 1", LoreMode::Hint)]),
+            beat(vec![frag("c", "裏側のエピソード", LoreMode::Scene), frag("d", "背景 2", LoreMode::Hint)]),
+        ];
+        assert_eq!(scene_texts(&beats), vec!["——昔から、そうだった。".to_string(), "裏側のエピソード".to_string()]);
+        let hints: Vec<String> = hint_fragments(&beats).into_iter().map(|f| f.id).collect();
+        assert_eq!(hints, vec!["b", "d"], "hint だけが pending_lore の素になる");
     }
 
     /// 【null Memoria】`()` は常に空を返す (recall を使わない経路)。

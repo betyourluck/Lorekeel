@@ -69,12 +69,14 @@ pub struct ChronicleTags {
 /// `beats` は発火した反応ビートの authored narration。**GM は見ていない** (発火は提案後に
 /// engine 側で起きる) ので GM の summary には現れない — ここで「出来事」として併記し、
 /// 筋書きの出来事が経緯から抜け落ちないようにする。
+#[allow(clippy::too_many_arguments)]
 pub fn chronicle_entry(
     turn: u32,
     player: &str,
     summary: &str,
     narration: &str,
     beats: &[String],
+    scenes: &[String],
     tags: &ChronicleTags,
     checks: &[CheckOutcome],
 ) -> TurnLog {
@@ -96,6 +98,8 @@ pub fn chronicle_entry(
     if !beats.is_empty() {
         summary.push_str(&format!("／出来事: {}", beats.join("、")));
     }
+    // プレイヤーに見せた場面 (spec 41)。GM の summary は発火前に書かれるので知らない — 冒頭 1 行で残す。
+    summary.push_str(&scene_summary(scenes));
     // 判定の authored 結末文 (#41)。GM の summary は結果確定前に書かれる (「試みた」止まり)
     // ので、確定した結末を中期記憶にも併記する (ビートの「出来事」と同じ理由)。
     let outcomes: Vec<String> = checks
@@ -129,6 +133,31 @@ pub fn chronicle_entry(
             })
             .collect(),
         items: tags.items.clone(),
+    }
+}
+
+/// 経緯ログに併記する「プレイヤーに見せた場面」の 1 句 (spec 41)。無ければ空文字。
+///
+/// 全文は継続文脈 ([`carryover_narration`]) の層が K ターン運ぶ。summary はあらすじ・エピローグの
+/// 素材になる 1 行の層なので、場面ごとに**冒頭の 1 行** (60 字まで) だけを置き、続きがあれば「…」。
+pub fn scene_summary(scenes: &[String]) -> String {
+    const HEAD_CHARS: usize = 60;
+    let heads: Vec<String> = scenes
+        .iter()
+        .filter_map(|s| {
+            let s = s.trim();
+            let first = s.lines().map(str::trim).find(|l| !l.is_empty())?;
+            let mut head: String = first.chars().take(HEAD_CHARS).collect();
+            if first.chars().count() > HEAD_CHARS || s.len() > first.len() {
+                head.push('…');
+            }
+            Some(head)
+        })
+        .collect();
+    if heads.is_empty() {
+        String::new()
+    } else {
+        format!("／場面: {}", heads.join("、"))
     }
 }
 
@@ -188,9 +217,14 @@ pub fn push_recent_narration(ring: &mut Vec<String>, text: String, limit: usize)
 
 /// 直前の語りの末尾に、後から確定した出来事 (決断の結末・対決の digest) を継ぎ足す —
 /// [`carryover_narration`] を最後の 1 本へ適用する。空なら新しく 1 本になる。
-pub fn extend_last_narration(ring: &mut Vec<String>, beats: &[String], checks: &[CheckOutcome]) {
+pub fn extend_last_narration(
+    ring: &mut Vec<String>,
+    beats: &[String],
+    scenes: &[String],
+    checks: &[CheckOutcome],
+) {
     let base = ring.pop().unwrap_or_default();
-    let merged = carryover_narration(&base, beats, checks);
+    let merged = carryover_narration(&base, beats, scenes, checks);
     if !merged.trim().is_empty() {
         ring.push(merged);
     }
@@ -208,13 +242,25 @@ pub fn seed_recent_narrations(recent: Vec<String>, last: &str) -> Vec<String> {
     }
 }
 
+/// 継続文脈で、プレイヤーに見せた伏線の場面 (spec 41) の前に置く印。
+const SCENE_SHOWN_MARK: &str = "\n（直後に、作者が書いた次の場面がプレイヤーにそのまま表示された。\
+    この場面を語り直したり、台詞で繰り返したりしないこと。\
+    主人公がその場に居なかった出来事や他人の内心は、主人公は知らない）";
+
 /// 次ターンへ持ち越す「直前までの語り」を組む。GM の narration に、**GM が見ていない**
-/// authored テキスト 2 種を連結する: 発火ビート (筋書きの出来事、#27 のトリガー版) と
-/// **判定の結末文** (`CheckOutcome.narration`、#41) — 出目は apply 後に確定するので GM の
-/// 語りは「試みる」止まりで、authored 結末 (「見事に仕留めた」) はプレイヤーにだけ表示される。
-/// ここで継続文脈に含めないと GM が出来事・結末を知らないまま続きを語る。
-pub fn carryover_narration(narration: &str, beats: &[String], checks: &[CheckOutcome]) -> String {
+/// authored テキスト 3 種を連結する: 発火ビート (筋書きの出来事、#27 のトリガー版)・
+/// **見せた伏線の場面** (memoria の `mode: scene`、spec 41)・**判定の結末文** (`CheckOutcome.narration`、#41)
+/// — 出目は apply 後に確定するので GM の語りは「試みる」止まりで、authored 結末 (「見事に仕留めた」) は
+/// プレイヤーにだけ表示される。ここで継続文脈に含めないと GM が出来事・結末を知らないまま続きを語る。
+/// GM にだけ渡す背景 (`mode: hint`) はここに入れない (次のターンの `recalled_lore_note` の経路)。
+pub fn carryover_narration(
+    narration: &str,
+    beats: &[String],
+    scenes: &[String],
+    checks: &[CheckOutcome],
+) -> String {
     let beats: Vec<&String> = beats.iter().filter(|b| !b.trim().is_empty()).collect();
+    let scenes: Vec<&String> = scenes.iter().filter(|s| !s.trim().is_empty()).collect();
     // 結末文を持つ判定だけ (素の Check は check_outcome_note が次ターンに「語れ」と要求する
     // 別経路 — こちらは「語られ済みの事実を知らせる」経路で、役割を分ける)。
     let outcomes: Vec<&str> = checks
@@ -222,7 +268,7 @@ pub fn carryover_narration(narration: &str, beats: &[String], checks: &[CheckOut
         .filter(|c| !c.narration.trim().is_empty())
         .map(|c| c.narration.as_str())
         .collect();
-    if beats.is_empty() && outcomes.is_empty() {
+    if beats.is_empty() && scenes.is_empty() && outcomes.is_empty() {
         return narration.to_string();
     }
     let mut s = narration.trim_end().to_string();
@@ -231,6 +277,17 @@ pub fn carryover_narration(narration: &str, beats: &[String], checks: &[CheckOut
         for b in beats {
             s.push('\n');
             s.push_str(b.trim());
+        }
+    }
+    // spec 41: プレイヤーに見せた伏線の場面 (memoria の mode: scene)。「語れ」の指示 (recalled_lore_note)
+    // には入れず、ここ (反復禁止の規律が掛かる継続文脈) にだけ入れる — 見せた本文を次のターンに
+    // 語れと命じていたのが E-2 の語り直しの機序。主人公が居合わせなかった場面・他人の内心でありうる
+    // (「裏側のエピソード」) ので、主人公が知らないことも同じ印で告げる。
+    if !scenes.is_empty() {
+        s.push_str(SCENE_SHOWN_MARK);
+        for sc in scenes {
+            s.push('\n');
+            s.push_str(sc.trim());
         }
     }
     if !outcomes.is_empty() {

@@ -2,10 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use gm_core::{is_goal, ImageHold, ImageMode};
+use gm_core::is_goal;
 use harness::{
-    advance_campaign_injected, carryover_narration, chronicle_entry, resolve_recall, run_turn,
-    Summarizer, SynopsisJob, TurnLog, TurnOutcome,
+    advance_campaign_injected, carryover_narration, chronicle_entry, hint_fragments, resolve_recall,
+    run_turn, scene_texts, Summarizer, SynopsisJob, TurnLog, TurnOutcome,
 };
 use llm_client::{LlmClient, UsageSink};
 use tauri::Manager;
@@ -20,7 +20,7 @@ use crate::usage::UsageState;
 use crate::views::{
     bgm_for, contest_view, decision_view, effective_background, facts_policy_str, goal_view,
     log_line_view, normalize, present_characters, resolve_sustained_cg, segment_views, state_view,
-    synopsis_view, BeatView, CheckView, ConsistencyFindingView, ConsistencyView, RollView,
+    synopsis_view, beat_view, CheckView, ConsistencyFindingView, ConsistencyView, RollView,
     StatRollView, TransitionView, TurnView,
 };
 
@@ -327,14 +327,17 @@ pub(crate) async fn do_play_turn(
             sess.sustained_cg = resolve_sustained_cg(sess.sustained_cg.clone(), &resolved);
             // ビートは GM が見ていない筋書きの出来事 — 継続文脈と経緯ログの両方へ併記する。
             let beat_texts: Vec<String> = resolved.iter().map(|b| b.narration.clone()).collect();
+            // spec 41: プレイヤーに見せた伏線の場面 (mode: scene) はビートと同じ「見せた」側の経路
+            // (継続文脈 + 経緯ログ) へ。GM にだけ渡す背景 (hint) は下で pending_lore に積む。
+            let scene_texts = scene_texts(&resolved);
             // 次ターンの継続文脈に持ち越す (既出情景の繰り返し防止。ビート込み)。
             // spec 35: GM への還流は id つきの書式 (段の形で思い出させる)、表示用は別に持つ。
             harness::push_recent_narration(
                 &mut sess.recent_narrations,
-                carryover_narration(&gm_narration, &beat_texts, &checks),
+                carryover_narration(&gm_narration, &beat_texts, &scene_texts, &checks),
                 harness::recent_turns_limit(),
             );
-            sess.last_display = carryover_narration(&narration, &beat_texts, &checks);
+            sess.last_display = carryover_narration(&narration, &beat_texts, &scene_texts, &checks);
             // 経緯ログに積む (GM の summary、無ければ narration 冒頭へ fallback。
             // tags/checks は engine 事実の機械タグ = retrieval の接地、spec 08-B)。
             sess.history.push(chronicle_entry(
@@ -343,29 +346,17 @@ pub(crate) async fn do_play_turn(
                 &summary,
                 &narration,
                 &beat_texts,
+                &scene_texts,
                 &tags,
                 &checks,
             ));
             let beats = resolved
                 .iter()
-                .map(|b| BeatView {
-                    narration: normalize(&b.narration),
-                    recalled: b.recalled.iter().map(|f| normalize(&f.text)).collect(),
-                    // イベント CG / 発火 SE はアセット ID をそのまま運ぶ (spec 23 Phase A)。
-                    image: b.image.clone(),
-                    image_mode: b.image_mode.map(|m| match m {
-                        ImageMode::Background => "background".to_string(),
-                        ImageMode::Overlay => "overlay".to_string(),
-                    }),
-                    image_hold: b.image_hold.map(|h| match h {
-                        ImageHold::Show => "show".to_string(),
-                        ImageHold::Hide => "hide".to_string(),
-                    }),
-                    sound: b.sound.clone(),
-                })
+                .map(beat_view)
                 .collect();
             // 次ターンの語りに織り込ませる伏線を持ち越す。
-            sess.pending_lore = resolved.into_iter().flat_map(|b| b.recalled).collect();
+            // spec 41: hint (GM にだけ渡す背景) だけ。scene は上で継続文脈と経緯ログへ入れた。
+            sess.pending_lore = hint_fragments(&resolved);
 
             let check_views: Vec<CheckView> = checks
                 .iter()

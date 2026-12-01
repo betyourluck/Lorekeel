@@ -81,7 +81,10 @@ pub use facts::{
     apply_user_add, apply_user_delete, apply_user_edit, facts_note, sorted_for_display, FactEntry,
     FactOrigin, FACT_LINE_CHARS, FACTS_MAX,
 };
-pub use memoria::{load_lore, resolve_recall, FiredBeat, LoreStore, Memoria, MemoryFragment};
+pub use memoria::{
+    hint_fragments, load_lore, resolve_recall, scene_texts, FiredBeat, LoreMode, LoreStore, Memoria,
+    MemoryFragment,
+};
 pub use consistency::{
     snapshot as consistency_snapshot, Axis, ConsistencyChecker, ConsistencyQuery, ConsistencyReport,
     ConsistencySnapshot, Finding, widen_present_for_move,
@@ -99,7 +102,8 @@ pub use prompt::{
 };
 pub use turn::{
     carryover_narration, chronicle_entry, contest_digest, excluded_check_ops, extend_last_narration,
-    parse_recent_turns, push_recent_narration, recent_turns_limit, run_turn, seed_recent_narrations,
+    parse_recent_turns, push_recent_narration, recent_turns_limit, run_turn, scene_summary,
+    seed_recent_narrations,
     RECENT_NARRATIONS_BUDGET, RECENT_NARRATIONS_DEFAULT, RECENT_NARRATIONS_MAX,
     ChronicleTags, RetryCause, TurnLog,
     TurnOutcome,
@@ -583,6 +587,7 @@ locations:
             id: "childhood_promise".into(),
             tags: vec![],
             text: "丘の上の古い樫の木の下で、二人は小指を絡めて誓った。".into(),
+            mode: LoreMode::Hint,
         }];
 
         run_turn(&p, &mut s, &sc, "暖炉を見つめる", 3, Lang::Ja, &lore, &[], &[], &[], &[], &[], &[]).await.unwrap();
@@ -591,6 +596,82 @@ locations:
         assert!(prompt_text.contains("思い出された記憶"), "想起の見出しが prompt に載る");
         assert!(prompt_text.contains("樫の木"), "伏線の本文が prompt に注入される");
         assert!(prompt_text.contains("ops には書かない"), "状態変更でない旨の境界指示が載る");
+    }
+
+    /// 【spec 41 見せた場面は「見せた」側の経路だけ】E-2 で 5 モデルが、発火ターンに表示された伏線を
+    /// 次のターンに語り直した — 伏線は継続文脈 (反復禁止) の外にあり、「今回の語りに織り込め」とだけ
+    /// 渡っていたから。`mode: scene` の本文は継続文脈に「表示済み・語り直すな・主人公は知らない」の印で
+    /// 入り、織り込みの指示 (recalled_lore_note) には誤って渡されても入らない。hint は従来どおり織り込みの側。
+    #[tokio::test]
+    async fn scene_lore_goes_to_shown_context_not_weave_note() {
+        let scene_text = "——昔から、そうだった。\nクッションに顔を半分埋めて、るかはゆうじの背中を見る。";
+        let hint_text = "夕凪のレモンパイは、メニュー表には載っていない。";
+        let scene = MemoryFragment { id: "02_memoria".into(), tags: vec![], text: scene_text.into(), mode: LoreMode::Scene };
+        let hint = MemoryFragment { id: "lemon_pie".into(), tags: vec![], text: hint_text.into(), mode: LoreMode::Hint };
+
+        // 継続文脈: GM の語り → ビート → 場面 → 判定の結末 の順。
+        let carry = carryover_narration(
+            "るかはマグを両手で包んだ。",
+            &["るか「…」".to_string()],
+            &[scene_text.to_string()],
+            &[],
+        );
+        let at_beat = carry.find("るか「…」").expect("ビート");
+        let at_mark = carry
+            .find("プレイヤーにそのまま表示された")
+            .unwrap_or_else(|| panic!("場面の印: {carry}"));
+        let at_scene = carry.find("クッションに顔を半分埋めて").expect("場面の本文");
+        assert!(at_beat < at_mark && at_mark < at_scene, "ビートの後に場面: {carry}");
+        assert!(carry.contains("語り直") && carry.contains("主人公は知らない"), "語り直し禁止と視点: {carry}");
+        assert_eq!(carryover_narration("素の語り", &[], &[], &[]), "素の語り", "無ければ印を足さない");
+
+        // 次のターンの prompt: 場面は継続文脈に 1 回だけ。織り込みの節には hint だけが入る。
+        let sc = scenario();
+        let mut s = fresh(&sc);
+        let p = ScriptedProposer::new(vec![delta(vec![StateOp::SetFlag {
+            key: "drawer_opened".into(),
+            value: true,
+        }])]);
+        run_turn(&p, &mut s, &sc, "夕飯にしようと誘う", 3, Lang::Ja, &[scene, hint], &[], &[carry], &[], &[], &[], &[])
+            .await
+            .unwrap();
+        let text = p.seen_text(1);
+        assert_eq!(text.matches("クッションに顔を半分埋めて").count(), 1, "場面は継続文脈の 1 回だけ: {text}");
+        let weave_at = text.find("# いま思い出された記憶").expect("hint があるので織り込みの節は出る");
+        let weave = &text[weave_at..];
+        let weave = &weave[..weave[1..].find("\n# ").map(|i| i + 1).unwrap_or(weave.len())];
+        assert!(weave.contains("レモンパイ"), "hint は織り込みの節に入る: {weave}");
+        assert!(!weave.contains("クッション"), "scene は織り込みの節に入らない: {weave}");
+    }
+
+    /// 【spec 41 経緯ログ】見せた場面は summary に冒頭の 1 行だけを「／場面: 」で併記する
+    /// (全文は継続文脈の層。summary はあらすじ・エピローグの素材になる 1 行の層)。
+    #[test]
+    fn scene_lore_is_noted_in_chronicle_by_its_head() {
+        let scenes = vec!["——昔から、そうだった。\n\n小さい頃の私は、ういちゃんの真似をするのが好きだった。".to_string()];
+        let e = chronicle_entry(9, "星の話を聞く", "るかがベガの話をした", "（語り）", &["るか「…」".into()], &scenes, &ChronicleTags::default(), &[]);
+        assert!(e.summary.contains("／出来事: るか「…」"), "ビートは従来どおり: {}", e.summary);
+        assert!(e.summary.contains("／場面: ——昔から、そうだった。…"), "冒頭の 1 行 + 続きありの印: {}", e.summary);
+        assert!(!e.summary.contains("ういちゃんの真似"), "2 行目以降は入れない: {}", e.summary);
+        assert_eq!(scene_summary(&[]), "", "無ければ空");
+        let long = "あ".repeat(100);
+        assert_eq!(scene_summary(std::slice::from_ref(&long)), format!("／場面: {}…", "あ".repeat(60)), "60 字で切る");
+    }
+
+    /// 【spec 41 hint の文言】背景 (hint) の織り込みの指示は、長い一節の引用・朗読と、主人公が知り得ない
+    /// 中身を主人公の側で語ることを禁じる (station T9 で Sayo が伏線をほぼ逐語で読み上げた)。
+    /// scene だけなら節そのものを出さない。
+    #[test]
+    fn hint_lore_note_forbids_recitation_and_pov_leak() {
+        let hint = MemoryFragment { id: "h".into(), tags: vec![], text: "駅長は環状線だと言った。".into(), mode: LoreMode::Hint };
+        let scene = MemoryFragment { id: "s".into(), tags: vec![], text: "裏側のエピソード".into(), mode: LoreMode::Scene };
+        let note = prompt::recalled_lore_note(&[hint, scene.clone()]);
+        assert!(note.contains("環状線"), "hint の本文: {note}");
+        assert!(!note.contains("裏側のエピソード"), "scene は入れない: {note}");
+        assert!(note.contains("引用") && note.contains("朗読"), "引用・朗読の禁止: {note}");
+        assert!(note.contains("主人公が知り得ない"), "視点の漏れの禁止: {note}");
+        assert!(note.contains("ops には書かない"), "状態変更でない境界は残す: {note}");
+        assert_eq!(prompt::recalled_lore_note(&[scene]), "", "scene だけなら節を出さない");
     }
 
     /// 【継続性の注入】直前の語りが次ターンの prompt に「続く情景」として載り、既出描写の
@@ -667,11 +748,11 @@ locations:
         assert_eq!(parse_recent_turns(Some("999")), RECENT_NARRATIONS_MAX);
 
         let mut ring = vec!["語り".to_string()];
-        extend_last_narration(&mut ring, &["結末".to_string()], &[]);
+        extend_last_narration(&mut ring, &["結末".to_string()], &[], &[]);
         assert_eq!(ring.len(), 1);
         assert!(ring[0].starts_with("語り") && ring[0].contains("結末"), "末尾の 1 本へ継ぎ足す: {ring:?}");
         let mut empty = Vec::new();
-        extend_last_narration(&mut empty, &["結末".to_string()], &[]);
+        extend_last_narration(&mut empty, &["結末".to_string()], &[], &[]);
         assert_eq!(empty.len(), 1, "空なら新しく 1 本になる");
 
         assert_eq!(seed_recent_narrations(vec![], "霧"), vec!["霧".to_string()], "旧セーブは last 1 本");
@@ -1071,13 +1152,13 @@ locations:
     #[test]
     fn chronicle_entry_falls_back_to_truncated_narration() {
         let long = "夕暮れの書斎。埃をかぶった机の引き出しに手をかけると、軋みながら開いた。".repeat(5);
-        let e = chronicle_entry(3, "引き出しを開ける", "", &long, &[], &ChronicleTags::default(), &[]);
+        let e = chronicle_entry(3, "引き出しを開ける", "", &long, &[], &[], &ChronicleTags::default(), &[]);
         assert!(e.summary.chars().count() <= 81, "narration 冒頭へ切り詰める (…込み)");
         assert!(e.summary.starts_with("夕暮れの書斎"), "冒頭から取る");
         assert_eq!(e.turn, 3);
         assert_eq!(e.player, "引き出しを開ける");
 
-        let e2 = chronicle_entry(4, "話す", "アリスに約束を打ち明けた", &long, &[], &ChronicleTags::default(), &[]);
+        let e2 = chronicle_entry(4, "話す", "アリスに約束を打ち明けた", &long, &[], &[], &ChronicleTags::default(), &[]);
         assert_eq!(e2.summary, "アリスに約束を打ち明けた", "summary があればそのまま");
     }
 
@@ -1090,12 +1171,12 @@ locations:
         let beats = vec!["石壁が轟音とともに崩れ、隠し通路が現れた。".to_string()];
 
         // 継続文脈: GM の語り + 筋書きの出来事の連結。
-        let carry = carryover_narration("祭壇に手を触れると、微かに紋様が光った。", &beats, &[]);
+        let carry = carryover_narration("祭壇に手を触れると、微かに紋様が光った。", &beats, &[], &[]);
         assert!(carry.contains("紋様が光った"), "GM の語りが残る");
         assert!(carry.contains("筋書きの出来事"), "ビートが筋書きの出来事として連結される");
         assert!(carry.contains("隠し通路が現れた"), "ビート本文が入る");
         // ビートが無ければそのまま (余計なマーカーを足さない)。
-        assert_eq!(carryover_narration("素の語り", &[], &[]), "素の語り");
+        assert_eq!(carryover_narration("素の語り", &[], &[], &[]), "素の語り");
 
         // 経緯ログ: summary にビートを併記 (GM の summary はビートを知らないため)。
         let e = chronicle_entry(
@@ -1104,6 +1185,7 @@ locations:
             "祭壇に触れて紋様が光った",
             "（語り）",
             &beats,
+            &[],
             &ChronicleTags::default(),
             &[],
         );
@@ -1138,13 +1220,13 @@ locations:
         };
         // 継続文脈: 結末文が「判定の結末」として連結され、次ターンの GM が知る。
         let carry =
-            carryover_narration("全身の体重を乗せて槍を突き出した——", &[], std::slice::from_ref(&check));
+            carryover_narration("全身の体重を乗せて槍を突き出した——", &[], &[], std::slice::from_ref(&check));
         assert!(carry.contains("判定の結末"), "結末マーカーが入る: {carry}");
         assert!(carry.contains("見事に仕留めた"), "結末文が入る: {carry}");
         // 結末文の無い素の Check は連結しない (check_outcome_note の「語れ」経路に任せる)。
         let plain = gm_core::CheckOutcome { narration: String::new(), ..check.clone() };
         assert_eq!(
-            carryover_narration("素の語り", &[], std::slice::from_ref(&plain)),
+            carryover_narration("素の語り", &[], &[], std::slice::from_ref(&plain)),
             "素の語り"
         );
 
@@ -1155,6 +1237,7 @@ locations:
             "茂みから槍を突き出した",
             "（語り）",
             &[],
+            &[],
             &ChronicleTags::default(),
             &[check],
         );
@@ -1164,7 +1247,7 @@ locations:
             e.summary
         );
         // 素の Check は summary に足さない (数字は検索タグ checks に残るだけ)。
-        let e2 = chronicle_entry(8, "殴る", "殴りかかった", "（語り）", &[], &ChronicleTags::default(), &[plain]);
+        let e2 = chronicle_entry(8, "殴る", "殴りかかった", "（語り）", &[], &[], &ChronicleTags::default(), &[plain]);
         assert!(!e2.summary.contains("判定の結末"), "{}", e2.summary);
         assert_eq!(e2.checks.len(), 1, "数字の要約はタグに残る");
     }

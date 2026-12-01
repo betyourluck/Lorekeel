@@ -1,7 +1,7 @@
 //! プレイヤーが振るダイス (spec 18) — 決断つき判定と対決のラウンド。
 
-use gm_core::{is_goal, CheckOutcome, ImageHold, ImageMode};
-use harness::resolve_recall;
+use gm_core::{is_goal, CheckOutcome};
+use harness::{hint_fragments, resolve_recall, scene_summary, scene_texts};
 use serde::Serialize;
 
 use crate::commands::party::RevealView;
@@ -9,7 +9,7 @@ use crate::commands::saves::autosave;
 use crate::map_view::{map_view, MapView};
 use crate::session::SharedSession;
 use crate::views::{
-    contest_view, decision_view, goal_view, normalize, resolve_sustained_cg, state_view, BeatView,
+    beat_view, contest_view, decision_view, goal_view, normalize, resolve_sustained_cg, state_view, BeatView,
     CheckView, ContestView, DecisionView, StatRollView, StateView,
 };
 
@@ -78,8 +78,10 @@ pub(crate) async fn resolve_dice_decision(
     let resolved = resolve_recall(&sess.lore, &r.fired);
     sess.sustained_cg = resolve_sustained_cg(sess.sustained_cg.clone(), &resolved);
     let beat_texts: Vec<String> = resolved.iter().map(|b| b.narration.clone()).collect();
-    // 継続文脈: 直前の語りに決断の結末を継ぎ足す (判定結末文・ビートを含む)。
-    sess.extend_last_narration(&beat_texts, std::slice::from_ref(&r.check));
+    // spec 41: 見せた伏線の場面はビートと同じ経路 (継続文脈 + 経緯ログ)、背景 (hint) は pending_lore。
+    let scene_texts = scene_texts(&resolved);
+    // 継続文脈: 直前の語りに決断の結末を継ぎ足す (判定結末文・ビート・場面を含む)。
+    sess.extend_last_narration(&beat_texts, &scene_texts, std::slice::from_ref(&r.check));
     // 経緯ログ: このターンの行に決断を併記する (中期記憶にも決断が残る)。
     if let Some(last) = sess.history.last_mut() {
         let what = if r.check.pushed {
@@ -91,30 +93,17 @@ pub(crate) async fn resolve_dice_decision(
             "／決断: 失敗を受け入れた".to_string()
         };
         last.summary.push_str(&what);
+        last.summary.push_str(&scene_summary(&scene_texts));
     }
     // 還流: 凍結行を最終結果で差し替え (pending のままだと note から除外され GM が知らない)。
     if let Some(slot) = sess.pending_checks.iter_mut().find(|c| c.pending) {
         *slot = r.check.clone();
     }
-    sess.pending_lore.extend(resolved.iter().flat_map(|b| b.recalled.clone()));
+    sess.pending_lore.extend(hint_fragments(&resolved));
 
     let beats: Vec<BeatView> = resolved
         .iter()
-        .map(|b| BeatView {
-            narration: normalize(&b.narration),
-            recalled: b.recalled.iter().map(|f| normalize(&f.text)).collect(),
-            // spec 23 Phase A: アセット ID をそのまま運ぶ (解決は frontend)。
-            image: b.image.clone(),
-            image_mode: b.image_mode.map(|m| match m {
-                ImageMode::Background => "background".to_string(),
-                ImageMode::Overlay => "overlay".to_string(),
-            }),
-            image_hold: b.image_hold.map(|h| match h {
-                ImageHold::Show => "show".to_string(),
-                ImageHold::Hide => "hide".to_string(),
-            }),
-            sound: b.sound.clone(),
-        })
+        .map(beat_view)
         .collect();
     let check = CheckView {
         entity: r.check.entity.clone(),
@@ -226,24 +215,18 @@ pub(crate) async fn play_contest_round(
     // 発火ビート (帰結からの連鎖)。lore 解決は play_turn と同経路。
     let resolved = resolve_recall(&sess.lore, &r.fired);
     sess.sustained_cg = resolve_sustained_cg(sess.sustained_cg.clone(), &resolved);
-    sess.pending_lore.extend(resolved.iter().flat_map(|b| b.recalled.clone()));
+    sess.pending_lore.extend(hint_fragments(&resolved));
+    // spec 41: 対決の交換から連鎖した場面も、見せたら継続文脈と経緯ログへ (GM が知らないまま続けない)。
+    let scene_texts = scene_texts(&resolved);
+    if !scene_texts.is_empty() {
+        sess.extend_last_narration(&[], &scene_texts, &[]);
+        if let Some(last) = sess.history.last_mut() {
+            last.summary.push_str(&scene_summary(&scene_texts));
+        }
+    }
     let beats: Vec<BeatView> = resolved
         .iter()
-        .map(|b| BeatView {
-            narration: normalize(&b.narration),
-            recalled: b.recalled.iter().map(|f| normalize(&f.text)).collect(),
-            // spec 23 Phase A: アセット ID をそのまま運ぶ (解決は frontend)。
-            image: b.image.clone(),
-            image_mode: b.image_mode.map(|m| match m {
-                ImageMode::Background => "background".to_string(),
-                ImageMode::Overlay => "overlay".to_string(),
-            }),
-            image_hold: b.image_hold.map(|h| match h {
-                ImageHold::Show => "show".to_string(),
-                ImageHold::Hide => "hide".to_string(),
-            }),
-            sound: b.sound.clone(),
-        })
+        .map(beat_view)
         .collect();
 
     let to_view = |c: &CheckOutcome, narration: &str, sound: &str| CheckView {
@@ -271,7 +254,7 @@ pub(crate) async fn play_contest_round(
     // 決着: digest を GM の継続文脈 + 経緯ログへ (次ターンの語りの素)。
     let ended = r.ended.as_ref().map(|end| {
         let digest = harness::contest_digest(end);
-        sess.extend_last_narration(std::slice::from_ref(&digest), &[]);
+        sess.extend_last_narration(std::slice::from_ref(&digest), &[], &[]);
         if let Some(h) = sess.history.last_mut() {
             h.summary.push_str(&format!("／{digest}"));
         }

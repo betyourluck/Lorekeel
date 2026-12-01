@@ -1,6 +1,7 @@
 # spec 41 — 想起された伏線の役割を一つにする（プレイヤーに見せた場面を GM が語り直さない）
 
-**Status**: **rev0 草案（2026-12-02 起草）— 決定待ち**。末尾の「未決」Q1〜Q4 をユーザーが決めてから実装する。
+**Status**: **rev1 確定（2026-12-02 起草 → 同日、Q1〜Q4 をユーザーが推奨どおりに決定 = C・`mode: hint | scene` で既定 hint・継続文脈で K ターン・hint の文言も直す）→ 同日実装**。
+実装は末尾「実装の記録」。実 LLM の測り直しは鍵がユーザーの手元なので未実施。
 
 ## 動機
 
@@ -64,9 +65,9 @@ CLI は全文を出すので、E-2 の読み物（CLI の標準出力から作�
 
 | モデル | station T8→T9 | ui T4→T5 | ui T9→T10 |
 |---|---|---|---|
-| grok-4.7 | 20.3% → 41.0%（**+20.7**） | 3.4% → 9.1%（+5.7） | （T9 失敗） |
+| grok-4.7 | 20.3% → 41.0%（**+20.7**） | 3.4% → 9.1%（+5.6） | （T9 失敗） |
 | muse-spark-1.3 | 13.9% → 45.1%（**+31.2**） | 7.2% → 12.3%（+5.1） | 3.5% → 22.9%（**+19.4**） |
-| claude-opus-5-5 | 14.1% → 22.6%（+8.5） | 4.3% → 6.9%（+2.6） | 1.7% → 27.5%（**+25.8**） |
+| claude-opus-5-5 | 14.1% → 22.6%（+8.6） | 4.3% → 6.9%（+2.5） | 1.7% → 27.5%（**+25.8**） |
 | gemini-3.8-flash | 16.0% → 0.2%（対象外※） | 5.0% → 6.7%（+1.7） | 2.6% → 9.1%（+6.5） |
 | gpt-6-luna | 0.8% → 0.3%（対象外※） | 10.5% → 5.1%（−5.4） | 4.3% → 9.0%（+4.7） |
 
@@ -74,6 +75,7 @@ CLI は全文を出すので、E-2 の読み物（CLI の標準出力から作�
 - ✦ の本文の写しは、同じ数え方の 8-gram で全モデル・全発火とも次のターンの語りの 1% 未満。
 - ※ の 2 件も手で読むと語り直している（gemini は Borges を「ある作家」と訳して Sayo に言わせた）。
 - 文字の一致は「ほぼ逐語」を捉え、言い換えの要約（ui T5 の回想）は捉えない。要約は手で数える。
+- 上積みは丸める前の差（`report.py` の「伏線の写し」と同じ値）。
 
 ## 選択肢
 
@@ -125,7 +127,7 @@ text: |
 | | `hint` | `scene` |
 |---|---|---|
 | アプリ | 今のまま（◈ に畳む） | ✦ と同じく**展開して**表示（◈ を通さない） |
-| CLI | 今のまま（`┊`）。読み物で区別できるよう、行頭の印を分ける（例 `┊` と `▏`） | `┊` で全文 |
+| CLI | 今のまま（`┊`） | `│` で全文（読み物と `report.py` が印で読み分ける） |
 | ログの書き出し | 今のまま | 今のまま |
 
 ### D3. GM への渡し方
@@ -153,7 +155,7 @@ text: |
 3. `carryover_narration` / `chronicle_entry` が `scene` を連結・併記し、`hint` は連結しない。
 4. 新しい `hint` の文言（引用しない・知っていることだけ）が載る。
 5. アプリ: `BeatView` が `scene` と `hint` を分けて運ぶ（backend）。会話ログで `scene` が展開して出る（mount テスト 1 本、spec 31）。
-6. CLI: `scene` / `hint` の印が分かれる（標準出力の書式は `report.py` が読むので、そのテストも足す）。
+6. CLI: `scene` / `hint` の印が分かれる（標準出力の書式は `report.py` が読む。`report.py` は E-2 の 5 モデルの出力で上の基準値と同じ値を出すことを確かめた）。
 
 ### D6. 台帳と配布
 
@@ -182,24 +184,57 @@ text: |
 | `scene` の次のターン | 上積み +5 pt 以下、手で「語り直し」0 件、視点の漏れ 0 件 | 印の文言を見直す（継続文脈でなく専用の節にする案へ） |
 | `hint` の次のターン | 逐語の上積みが +10 pt 以下に下がり、かつ「触れない」が増えない（織り込みは残る） | 文言を戻すか、`hint` は A の範囲で別に詰める |
 
-## 未決（ユーザーの判断）
+## 決定（2026-12-02、ユーザーが推奨どおりに決定）
 
-- **Q1. どの案にするか**: 推奨は C。A は最小だが 2 役が残る。B は 2026-07-15 の判断を戻す。
-- **Q2. 欄の名前と既定値**: 推奨は `mode: hint | scene`、省略 = `hint`（今の作者仕様の意味を保つ）。
+- **Q1. どの案にするか → C**: 推奨は C。A は最小だが 2 役が残る。B は 2026-07-15 の判断を戻す。
+- **Q2. 欄の名前と既定値 → `mode: hint | scene`、省略 = `hint`**: 推奨は `mode: hint | scene`、省略 = `hint`（今の作者仕様の意味を保つ）。
   ユーザーのパッケージは (b) が多いので、既定を `scene` にする手もある（そのときは `friday_lemmon` など (a) の断片に `mode: hint` を足す）。
-- **Q3. `scene` を GM に何ターン覚えさせるか**: 推奨は継続文脈（直前 K=3 ターン、字数予算 8,000 字の中）+ 経緯ログに冒頭 1 文。
+- **Q3. `scene` を GM に何ターン覚えさせるか → 継続文脈 + 経緯ログ**: 推奨は継続文脈（直前 K=3 ターン、字数予算 8,000 字の中）+ 経緯ログに冒頭 1 文。
   長い場面（2,000 字級）が予算を食うのが気になるなら、次のターンだけの専用の節 + 経緯ログにする。
-- **Q4. `hint` の文言の書き換えをこの spec に含めるか**: 推奨は含める（station の逐語の写しは `hint` の側の問題）。
+- **Q4. `hint` の文言の書き換えをこの spec に含めるか → 含める**: 推奨は含める（station の逐語の写しは `hint` の側の問題）。
   外すなら `hint` は今の挙動のまま測り直す。
 
 ## スコープ外
 
 - ✦ の継続文脈の印（「（直後に筋書きの出来事が起きた）」がプレイヤーに表示済みと言っていない点）— 実測で写されていないので触らない。
 - 語りの言語（gpt-6-luna の日本語化）は spec 40。
-- 気づいた別件: `yuminaristars/memoria/yellow_izumi_2.yaml` などは `tag:`（`tags:` の綴り違い）で、`play lint` は何も言わない
-  （`MemoryFragment` の未知キーを CLI の lint が見ていない）。別に起票する。
+- 気づいた別件: `yuminaristars/memoria/yellow_izumi_2.yaml` などは `tag:`（`tags:` の綴り違い）で、`play lint` は何も言わない。
+  memoria は「読めれば未知キーでも黙る」が spec 28 の v1 の判断（`editor_lint` のテストが固定）なので不具合ではないが、
+  別名キーが効いていない。memoria にも未知キー lint を掛けるかは別の判断。
 
 ## 接地の限界
 
 - 基準値は 1 回ずつの本走（seed 42）で、発火は station 1 回・ui 2 回だけ。言い換えの要約は文字の一致に出ない。
 - アプリで ◈ を開いて読むかどうかはプレイヤー次第で、二度出しがどれだけ見えているかは測っていない（推奨案はそれに依存しない形にした）。
+
+## 実装の記録（2026-12-02）
+
+- **harness**: `memoria::LoreMode`（`hint` 既定 / `scene`、serde は snake_case で未知の値は落ちる）と `MemoryFragment.mode`（`#[serde(default)]`
+  = 旧セーブの `pending_lore` も hint で読める）。`FiredBeat::scenes` / `hints` と、発火列の `scene_texts` / `hint_fragments`。
+  `carryover_narration` / `extend_last_narration` / `chronicle_entry` に `scenes` を足した（`chronicle_entry` は引数 8 本で
+  `too_many_arguments` を許可）。継続文脈の順は GM の語り → ビート → 場面 → 判定の結末。経緯ログは `scene_summary` =
+  「／場面: 冒頭の空でない 1 行（60 字まで、続きがあれば…）」。`recalled_lore_note` は hint だけを通し（scene は落とす）、
+  文言に「プレイヤーにはまだ語っていない背景」「長い一節をそのまま引用・朗読しない（台詞にして読み上げるのも同じ）」
+  「想起した人物が知っていることだけ」「主人公が知り得ない中身を主人公の側の地の文で語らない」を足した（見出しと ops の境界は不変）。
+- **CLI**（`main.rs`）: `beat_lines` が `✦` / `│`（scene）/ `┊`（hint）で出す。`pending_lore` に積むのは hint だけ、scene は継続文脈と経緯ログへ。
+  対決の交換・決断から連鎖した発火は `carry_fired_lore` で同じ振り分けをする — **従来 CLI はこの 2 経路で伏線を表示も持ち越しも
+  していなかった**（アプリは持ち越していた）ので、アプリに揃えた。
+- **アプリ**: `views::beat_view` を 1 つ置き、ターン・決断・対決の 3 経路の `BeatView` の組み立てをそこへ寄せた（`scenes` を足し、
+  `recalled` は hint だけ）。`pending_lore` は `hint_fragments`、場面は `carryover_narration` / `GameSession::extend_last_narration` /
+  経緯ログの最後の行へ。frontend は `BeatView.scenes`・`LogEntry` の beat に `scenes?`（spec 41 より前のログには無い）・
+  `beatLogEntry`（3 経路の共通化。本文も場面も背景も無い発火は出さない）。会話ログは ✦ の下に場面を展開して出し（`p.beat-scene`）、
+  背景は従来どおり ◈。ログの書き出しは場面を `  │ `、背景を `  ┊ `。
+- **計器**: `measure/spec35_phase_e/report.py` に「伏線の写し」— 印で場面と背景を分け、文字 4-gram の一致率を発火ターン自身の語りを
+  対照にした上積みで、集計の行と読み物（`伏線の写し (spec 41): …` の行）に出す。
+- **PoC**（Red は要所を一時的に戻して確認。下の serde の 1 本だけは型そのものが実装なので最初から緑）:
+  harness `lore_mode_defaults_to_hint_and_reads_scene`（serde）/ `fired_beats_split_scenes_and_hints` /
+  `scene_lore_goes_to_shown_context_not_weave_note`（fake proposer で次のターンの prompt を捕まえ、場面は継続文脈に 1 回だけ・
+  織り込みの節には hint だけ）/ `scene_lore_is_noted_in_chronicle_by_its_head` / `hint_lore_note_forbids_recitation_and_pov_leak`、
+  play の bin `beat_lines_mark_scene_and_hint_apart`、app backend `beat_view_splits_scenes_from_hints` /
+  `fired_lore_is_routed_by_mode_on_every_path`（GameSession を組めないので形の表明）、frontend mount
+  `ConversationLog.scene.mount.test.ts` 3 本。エディタの語彙の fixture を作り直した（`mode` が補完に出る）。
+- **台帳**: data_contract の `MemoryFragment`（原文は data_contract_history へ）、作者向け仕様 `61_memoria.md` と `docs/package_spec.md` の再生成、
+  failures #123。**outcast の `package_spec.md` の写しは未更新**（ユーザー側）。
+- **数**: workspace 538（harness 233・play の bin 10）/ app backend 99 / frontend 270。
+- **接地の限界**: 実 LLM では回していない。scene の印・hint の新しい文言がモデルの語り直しと視点の漏れをどれだけ減らすかは、
+  ユーザーのパッケージの場面の断片に `mode: scene` を足してから「測り方」の手順で測る。

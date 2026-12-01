@@ -387,12 +387,16 @@
         "doc": "recall の主キー。memoria/*.yaml のファイル名 (拡張子なし)。loader が充填する。"
       },
       {
+        "name": "mode",
+        "doc": "本文の役割 (spec 41)。省略 = hint (GM にだけ渡す背景)。scene = 発火時にプレイヤーへそのまま見せる場面で、GM は読まれた前提で続きを語る。"
+      },
+      {
         "name": "tags",
         "doc": "recall の別名キー (semantic surface)。cue がこのいずれかに一致すれば hit。"
       },
       {
         "name": "text",
-        "doc": "語りに注入する伏線/性格の本文。"
+        "doc": "伏線/性格の本文。mode が hint なら GM が語りに織り込む素材、scene ならプレイヤーに見せる場面。"
       }
     ],
     "Op": [
