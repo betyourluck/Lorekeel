@@ -67,7 +67,7 @@ adjudication:                       # 経緯 = docs/ledger/data_contract_history
   add_item:   "現在地 items に無い (ItemNotHere) / 取得 gate 未達 (ItemGateUnmet) / fixed (ItemFixed) / once の持ち去り済み (ItemAlreadyTaken) → Reject。拾得は player のみ。既所持は受理して no-op (inventory は集合。複製の守りは taken_items)"
   remove_item: "player が未所持の物は手放せない → Reject (ItemNotHeld { item, entity: player, held_by })。NPC が持つ物は held_by に持ち主を載せ、文面が give_item (from: その NPC, to: player) を先に並べてから remove_item と名指す。GM_SYSTEM も接地する (add_item / remove_item は主人公専用・NPC の物は主人公へ戻してから使う・NPC に拾わせるなら add_item → give_item)"
   give_item:  "from が未所持 → Reject (ItemNotHeld { item, entity: from, held_by } = 射影時点の持ち主を名指す)。to が未知 entity → Reject (UnknownEntity)。持っていない物は渡せない (#23)"
-  set_flag:   "未許可キー → Reject (FlagNotAllowed { key, available } = usable_flags の語彙)。authored 専権フラグ (authored_only_flags) は true / false とも Reject (FlagNotAllowed、#50)。value = true で flag_rules の gate 未達 → Reject (FlagGateUnmet)"
+  set_flag:   "未許可キー → Reject (FlagNotAllowed { key, available } = usable_flags の語彙)。authored 専権フラグ (authored_only_flags) は true / false とも Reject (FlagAuthoredOnly { key, available }、#50。文面は「存在しない」と言わず、筋書きの出来事だけが立てる・この set_flag を外せ・使える語彙を言う)。value = true で flag_rules の gate 未達 → Reject (FlagGateUnmet)"
   move:       "現在地から to への exit が無い / exit.gate 未達 → Reject"
   request_roll: "LLM は結果を主張できない (op 構造上不可能)。面数 < 1 → Reject"
   check:      "stat 未宣言 → Reject (UnknownStat) / 面数 < 1 → Reject。engine が 1d{sides}+stat 修正を振り total >= dc で成否を判定し CheckOutcome を返す (LLM は出目も合計も詐称できない)"
@@ -126,7 +126,7 @@ Scenario:                           # 経緯 = docs/ledger/data_contract_history
   flag_hints_idiom: "会話で立つ知識 → flag_hints (促し) + flag_rules (守り)。行動・場所に紐づく学び → authored トリガー (when: location_is → set_flag)。どちらも allowed_flags の閉世界で、立った後は gate が効く"
   blocked_flags_surfacing: "state_brief が gate 未達の usable フラグを「いまはまだ立てられないフラグ: {id}（表示名）→ 必要: {gate_brief}」として毎ターン出す (#42 の現在形接地。語彙節は静的 system なので state に依存させない)。語彙節からは隠さない (flag_hints まで消えるため)。除外 = 既に true / flag_rules 無し / hidden_flags・internal_flags。可変側なのでキャッシュに影響しない"
   flag_titles: { FlagKey: String }  # フラグの表示名 (id = 機械用キー / title = 表示)。非検証の提示素材、キーは allowed_flags 必須 (FlagTitleUndeclared)。UI のフラグ一覧 (title || key) と state_brief (id（表示名）) が使う
-  flag_vocabulary: "authored_only_flags() = トリガー効果と challenge / contest の帰結が書くフラグ (宣言の走査で判別)。usable_flags() = allowed − 専権。scenario_brief が「状態フラグ (set_flag で立てられるのはこれだけ)」として id + title + hint を列挙する (専権は見せない)。FlagNotAllowed { key, available } も同じ語彙を運ぶ (#31)"
+  flag_vocabulary: "authored_only_flags() = トリガー効果と challenge / contest の帰結が書くフラグ (宣言の走査で判別)。usable_flags() = allowed − 専権。scenario_brief が「状態フラグ (set_flag で立てられるのはこれだけ)」として id + title + hint を列挙する (専権は見せない)。FlagNotAllowed { key, available } (未宣言) と FlagAuthoredOnly { key, available } (宣言はあるが専権) も同じ語彙を運ぶ (#31)"
   flag_turns: "GameState.flag_turns: { FlagKey: u32 } = フラグが true に真化したターン。apply 末尾の差分で一括記録する (op / トリガー / challenge 帰結の全経路)。セーブ対象・transition は生き残ったフラグ分だけ持ち越す。app が chronicle と join し FlagView.cause を UI に出す"
   hidden_flags: [FlagKey]           # プレイヤーには隠すが GM は見る秘密のフラグ。プレイヤー UI = 出さない / state_brief = 〔秘匿〕注記つきで GM に見せる (GM_SYSTEM が「明かすな」) / set_flag の語彙節 = 出さない。engine 非使用・非検証。キーは allowed_flags 必須 (HiddenFlagUndeclared)
   internal_flags: [FlagKey]         # GM もプレイヤーも見ない engine 内部の帳簿フラグ (タイマーの armed フラグ等)。提示層 3 経路 (UI フラグ一覧 / state_brief / 語彙節) が出さない。engine 非使用・非検証。キーは allowed_flags 必須 (InternalFlagUndeclared)

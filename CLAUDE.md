@@ -72,7 +72,7 @@ cargo run -p harness --bin play -- spec-vocab / spec-assemble           # 作者
 - ✅ 語りの接地: 未所持物の捏造 #23・情景の二度出し #27・発火ビートと判定結末の還流・移動の正本 #42・presence の接地・置き去り #49・山場を 1 判定で潰さない
 - ✅ 記憶の層: Memoria 脚（伏線の recall・exact wins）/ 経緯ログ chronicle（GM の summary + 機械タグ・retrieval spec 08）/ あらすじ spec 10 / エピローグ spec 11 / 直前 K ターンの逐語（`LOREKEEL_RECENT_TURNS`）
 - ✅ 既成事実 spec 20（ユーザーが宣言し GM が守る。GM の書き込みは撤去済み・facts_policy）
-- 🟡 台詞と地の文の分離 spec 35（話者照合・吹き出し・キャラ別の声）— 残 = Phase E 実測（計器 `play --observe`・道具 `measure/spec35_phase_e/`）
+- 🟡 台詞と地の文の分離 spec 35（話者照合・吹き出し・キャラ別の声）— E-2 は 5 モデルで直すもの無し。残 = 弱いモデル枠の実測（見送り中・道具 `measure/spec35_phase_e/`）
 - 🟡 一貫性検査 spec 32（Jev・開発者モードのみ・観測だけ）— 残 = 新しい問いでのベースライン
 - ✅ 移動を語るターンに行き先の顔ぶれを見せる spec 39（`present_on_arrival`・出口の行に「着くと居る / ついて来ない」）
 - ⬜ 語りを会話履歴へ spec 33 は保留（キャッシュ目的では畳んだ）/ Jev による語りの剪定は見送り（failures #106）
@@ -106,7 +106,7 @@ cargo run -p harness --bin play -- spec-vocab / spec-assemble           # 作者
 
 ## テスト数
 
-- 2026-12-02: workspace **532**（gm_core 184 + harness 228 + play の bin 9 + 統合 2 + llm_client 109、live 8 本は ignored）/ app backend **97**（ignored 13）/ frontend **267**（unit + mount）。
+- 2026-12-02: workspace **533**（gm_core 185 + harness 228 + play の bin 9 + 統合 2 + llm_client 109、live 8 本は ignored）/ app backend **97**（ignored 13）/ frontend **267**（unit + mount）。
 - 数える手順は 3 本: `cargo test --workspace` / `cd app/src-tauri && cargo test` / `cd app && npm test`。**frontend は `npm run build`（vue-tsc）も走らせる** — vitest は型検査をしない（2026-09-21 に vitest 緑のまま vue-tsc が落ちていた）。
 - テストを足した回はここを書き換える（足した回に数を直さないのが前科のある穴）。これまでの内訳の推移は `docs/ledger/status.md` の「合計」の行。
 

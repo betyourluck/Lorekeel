@@ -67,6 +67,15 @@ pub enum RejectReason {
         #[serde(default)]
         available: Vec<String>,
     },
+    /// 宣言はあるが、トリガー・挑戦の帰結だけが書く**筋書き専権のフラグ** (#50) への set_flag。
+    /// `FlagNotAllowed` (未宣言) と分けるのは、文面が「存在しない」と嘘をつかないため —
+    /// E-2 (2026-12-02) で 3 モデルが専権フラグを立て直し続け、やり直しの 10 / 11 がこれだった。
+    /// `available` は `FlagNotAllowed` と同じ語彙 (`usable_flags`)。
+    FlagAuthoredOnly {
+        key: String,
+        #[serde(default)]
+        available: Vec<String>,
+    },
     /// フラグを立てる前提条件 (`flag_rules`) が未達。`requirement` は条件そのもの (#42)。
     /// `unmet` は現に false の葉条件だけ (どれがダメかの名指し)。
     FlagGateUnmet {
@@ -360,6 +369,14 @@ impl RejectReason {
                     format!("フラグ '{key}' は存在しない (使えるフラグ: {})", available.join(", "))
                 }
             }
+            RejectReason::FlagAuthoredOnly { key, available } => {
+                let usable = if available.is_empty() {
+                    "このシナリオにあなたが set_flag できるフラグは無い".to_string()
+                } else {
+                    format!("あなたが立てられるフラグ: {}", available.join(", "))
+                };
+                format!("フラグ '{key}' は筋書きの出来事 (トリガーや挑戦の帰結) だけが書く専権フラグなので、あなたは true にも false にも set_flag できない (その出来事が起きればエンジンが記録する。この set_flag を外せ。{usable})")
+            }
             RejectReason::FlagGateUnmet { key, requirement, unmet, broken_by } => {
                 format!("フラグ '{key}' はまだ立てられない (必要: {}){}", requirement_ja(requirement, unmet), broken_ja(broken_by))
             }
@@ -479,6 +496,14 @@ impl RejectReason {
                     format!("flag '{key}' does not exist (available flags: {})", available.join(", "))
                 }
             }
+            RejectReason::FlagAuthoredOnly { key, available } => {
+                let usable = if available.is_empty() {
+                    "no flags can be set by you in this scenario".to_string()
+                } else {
+                    format!("flags you can set: {}", available.join(", "))
+                };
+                format!("flag '{key}' is reserved for authored events (triggers and challenge outcomes), so you cannot set_flag it, true or false (the engine records it when that event happens; drop this set_flag. {usable})")
+            }
             RejectReason::FlagGateUnmet { key, requirement, unmet, broken_by } => {
                 format!("flag '{key}' cannot be set yet (requires: {}){}", requirement_en(requirement, unmet), broken_en(broken_by))
             }
@@ -593,5 +618,27 @@ mod tests {
         assert!(en.contains("phone"), "{en}");
         assert!(en.contains("indirect speech"), "{en}");
         assert!(en.contains("without quotation marks"), "{en}");
+    }
+
+    /// 筋書き専権のフラグへの set_flag は「存在しない」と言わない (宣言はある)。誰が立てるか・
+    /// この op を外せ・使える語彙を言う。未宣言 (FlagNotAllowed) の文は従来どおり「存在しない」。
+    #[test]
+    fn authored_only_flag_is_not_called_nonexistent() {
+        let with = RejectReason::FlagAuthoredOnly { key: "met_reiko".into(), available: vec!["talked".into()] };
+        let ja = with.localize(Lang::Ja);
+        assert!(!ja.contains("存在しない"), "宣言のあるフラグを無いと言わない: {ja}");
+        assert!(ja.contains("met_reiko") && ja.contains("筋書きの出来事"), "{ja}");
+        assert!(ja.contains("set_flag できない") && ja.contains("外せ"), "{ja}");
+        assert!(ja.contains("talked"), "使える語彙を載せる: {ja}");
+        let en = with.localize(Lang::En);
+        assert!(!en.contains("does not exist"), "{en}");
+        assert!(en.contains("authored events") && en.contains("drop this set_flag") && en.contains("talked"), "{en}");
+
+        let none = RejectReason::FlagAuthoredOnly { key: "met_reiko".into(), available: vec![] };
+        assert!(none.localize(Lang::Ja).contains("set_flag できるフラグは無い"), "{}", none.localize(Lang::Ja));
+        assert!(!none.localize(Lang::Ja).contains("存在しない"));
+
+        let unknown = RejectReason::FlagNotAllowed { key: "ghost".into(), available: vec![] };
+        assert!(unknown.localize(Lang::Ja).contains("存在しない"), "未宣言は従来どおり");
     }
 }

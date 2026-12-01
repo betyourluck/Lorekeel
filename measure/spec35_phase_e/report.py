@@ -24,6 +24,7 @@ REASON_OPS = {
     "vote_not_declared": {"cast_vote"},
     "vote_not_allowed": {"cast_vote"},
     "flag_not_allowed": {"set_flag"},
+    "flag_authored_only": {"set_flag"},
     "flag_gate_unmet": {"set_flag"},
     "unknown_stat": {"adjust_stat", "scale_stat", "check", "check_under"},
     "item_not_here": {"add_item"},

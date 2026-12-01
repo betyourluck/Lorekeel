@@ -222,7 +222,7 @@ locations:
     let clock_out = d(vec![StateOp::SetFlag { key: "会社で仕事をする".into(), value: false }]);
     match adjudicate(&s, &sc, &clock_out) {
         Verdict::Reject { reasons } => assert!(
-            reasons.iter().any(|r| matches!(r, RejectReason::FlagNotAllowed { key, .. } if key == "会社で仕事をする")),
+            reasons.iter().any(|r| matches!(r, RejectReason::FlagAuthoredOnly { key, .. } if key == "会社で仕事をする")),
             "専権フラグの false 倒しを却下: {reasons:?}"
         ),
         Verdict::Accept => panic!("専権フラグへの set_flag false は却下されるべき (#50)"),
@@ -241,7 +241,7 @@ locations:
     match adjudicate(&s, &sc, &sabotage) {
         Verdict::Reject { reasons } => {
             assert!(
-                reasons.iter().any(|r| matches!(r, RejectReason::FlagNotAllowed { .. })),
+                reasons.iter().any(|r| matches!(r, RejectReason::FlagAuthoredOnly { .. })),
                 "真因 (専権フラグへの set_flag) が名指しされる: {reasons:?}"
             );
             assert!(

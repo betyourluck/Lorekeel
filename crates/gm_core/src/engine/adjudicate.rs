@@ -302,8 +302,9 @@ fn validate_op(
                 // GM が「退勤」の意味論で会社フラグを false に倒し、同 delta の move gate を
                 // 自分で壊す / 単独なら authored 機構を静かに妨害できた)。トリガー効果は
                 // `apply_ops` 直行なので従来どおり書ける (grant_skill 等の op 専権と同型)。
+                // 宣言はあるので FlagNotAllowed (「存在しない」) とは分ける (E-2 2026-12-02)。
                 if scenario.authored_only_flags().contains(key) {
-                    reasons.push(RejectReason::FlagNotAllowed {
+                    reasons.push(RejectReason::FlagAuthoredOnly {
                         key: key.clone(),
                         available: scenario.usable_flags().into_iter().collect(),
                     });

@@ -157,7 +157,7 @@ goal: { kind: always }
     let preempt = d(vec![StateOp::SetFlag { key: "今日は働いた".into(), value: true }]);
     match adjudicate(&s, &sc, &preempt) {
         Verdict::Reject { reasons } => assert!(
-            reasons.iter().any(|r| matches!(r, RejectReason::FlagNotAllowed { key, .. } if key == "今日は働いた")),
+            reasons.iter().any(|r| matches!(r, RejectReason::FlagAuthoredOnly { key, .. } if key == "今日は働いた")),
             "effects 経路の専権フラグへの LLM set_flag を却下: {reasons:?}"
         ),
         Verdict::Accept => panic!("effects 経路の専権フラグは却下されるべき (#51)"),
