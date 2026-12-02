@@ -669,6 +669,9 @@ locations:
         assert!(note.contains("環状線"), "hint の本文: {note}");
         assert!(!note.contains("裏側のエピソード"), "scene は入れない: {note}");
         assert!(note.contains("引用") && note.contains("朗読"), "引用・朗読の禁止: {note}");
+        // 2026-12-02 改訂: 量を数で縛る (muse が要点をほぼ全部 1 ターンで言い換えて並べた = +13.5 pt)。
+        assert!(note.contains("1〜2 点まで"), "1 ターンで明かす量の上限: {note}");
+        assert!(note.contains("言い換えて並べる"), "言い換えの羅列も朗読と同じ: {note}");
         assert!(note.contains("主人公が知り得ない"), "視点の漏れの禁止: {note}");
         assert!(note.contains("ops には書かない"), "状態変更でない境界は残す: {note}");
         assert_eq!(prompt::recalled_lore_note(&[scene]), "", "scene だけなら節を出さない");

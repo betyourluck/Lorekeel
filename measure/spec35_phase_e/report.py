@@ -6,8 +6,11 @@
 - 標準出力: フォルダ (= モデル) ごと・パッケージごとの表 (指標の定義は specs/35 の Phase E の節)
 - 各フォルダに <package>.read.txt: jsonl と CLI の標準出力をターンごとに並べたもの (③⑤⑥と副は手で読む)
 - 伏線の写し (spec 41): 発火ターンに出た伏線 (`│` = 見せた場面 / `┊` = GM にだけ渡す背景) を、次のターンの
-  語りがどれだけ写したか。文字 4-gram の一致率を、発火ターン自身の語り (GM がまだ伏線を見ていない) を
-  対照にした上積みで出す (標準出力とそれぞれの読み物)
+  語りがどれだけ写したか。文字 4-gram の一致を 2 つの向きで数え、発火ターン自身の語り (GM がまだ伏線を見ていない) を
+  対照にした上積みで出す (標準出力とそれぞれの読み物)。
+  - 語りの側 = 語りの 4-gram のうち伏線にも出る割合 (scene の判断基準)。語りが短いと上がる。
+  - 伏線の側 = 伏線の 4-gram のうち語りに出た割合 = 伏線のどれだけを語ったか (hint の判断基準、2026-12-02 に替えた)。
+  - 逐語 = 伏線の側の 8-gram (長い一節の写しの目安。判断基準ではない)。
 
 本文を外へ送る処理は無い (読むのはローカルのファイルだけ)。
 """
@@ -170,29 +173,51 @@ def ngrams(text, n=COPY_N):
 
 
 def copy_share(narration, source):
-    """語りの n-gram のうち、伏線にも現れる割合 (語りが空なら None)。"""
+    """語りの側: 語りの n-gram のうち、伏線にも現れる割合 (語りが空なら None)。"""
     g = ngrams(narration)
     return len(g & ngrams(source)) / len(g) if g else None
 
 
+def lore_coverage(narration, source, n=COPY_N):
+    """伏線の側: 伏線の n-gram のうち、語りに現れる割合 = 伏線のどれだけを語ったか (伏線が空なら None)。"""
+    s = ngrams(source, n)
+    return len(ngrams(narration, n) & s) / len(s) if s else None
+
+
 def lore_copies(blocks):
-    """伏線が出たターンごとに (発火ターン番号, 種別, 対照, 次のターン) を返す。"""
+    """伏線が出たターンごとに、発火ターン (対照) と次のターンの値を dict で返す。
+
+    side = 語りの側 4-gram / cover = 伏線の側 4-gram / verbatim = 伏線の側 8-gram。値は (対照, 次のターン)。"""
     out = []
     parsed = [split_block(b) for b in blocks]
     for i in range(len(parsed) - 1):
         narr, lore = parsed[i]
+        nxt = parsed[i + 1][0]
         for kind, src in lore.items():
             if not src.strip():
                 continue
-            ctrl, nxt = copy_share(narr, src), copy_share(parsed[i + 1][0], src)
-            if ctrl is not None and nxt is not None:
-                out.append((i + 1, kind, ctrl, nxt))
+            side = (copy_share(narr, src), copy_share(nxt, src))
+            if None in side:
+                continue
+            out.append({
+                "turn": i + 1,
+                "kind": kind,
+                "side": side,
+                "cover": (lore_coverage(narr, src), lore_coverage(nxt, src)),
+                "verbatim": (lore_coverage(narr, src, 8), lore_coverage(nxt, src, 8)),
+            })
     return out
 
 
 def copy_line(c):
-    turn, kind, ctrl, nxt = c
-    return f"T{turn}→T{turn + 1} {kind} {ctrl:.1%}→{nxt:.1%} ({(nxt - ctrl) * 100:+.1f}pt)"
+    def pair(label, v, delta=True):
+        a, b = v
+        d = f" ({(b - a) * 100:+.1f}pt)" if delta else ""
+        return f"{label} {a:.1%}→{b:.1%}{d}"
+
+    t = c["turn"]
+    return (f"T{t}→T{t + 1} {c['kind']} " + pair("語りの側", c["side"]) + " / " + pair("伏線の側", c["cover"])
+            + " / " + pair("逐語 8-gram", c["verbatim"], delta=False))
 
 
 def write_reading(folder, name, recs):
@@ -202,7 +227,7 @@ def write_reading(folder, name, recs):
         script = Path(__file__).parent / "scripts" / f"{name}.txt"
     actions = [l for l in script.read_text(encoding="utf-8").splitlines() if l.strip()]
     blocks = turn_blocks(out.read_text(encoding="utf-8")) if out.exists() else []
-    copies = {c[0] + 1: c for c in lore_copies(blocks)}  # 写した側 (次のターン) の番号で引く
+    copies = {c["turn"] + 1: c for c in lore_copies(blocks)}  # 写した側 (次のターン) の番号で引く
     lines = [f"# {folder.name} / {name} — ③⑤⑥と副は手で分類する (specs/35 の Phase E の節)", ""]
     for i, r in enumerate(recs):
         props = [(p["form"], p.get("speakers"), p.get("ops")) for p in r["proposals"]]

@@ -75,8 +75,8 @@ cargo run -p harness --bin play -- spec-vocab / spec-assemble           # 作者
 - 🟡 台詞と地の文の分離 spec 35（話者照合・吹き出し・キャラ別の声）— E-2 は 5 モデルで直すもの無し。残 = 弱いモデル枠の実測（見送り中・道具 `measure/spec35_phase_e/`）
 - 🟡 一貫性検査 spec 32（Jev・開発者モードのみ・観測だけ）— 残 = 新しい問いでのベースライン
 - ✅ 移動を語るターンに行き先の顔ぶれを見せる spec 39（`present_on_arrival`・出口の行に「着くと居る / ついて来ない」）
-- 🟡 語りの言語 spec 40（package.yaml / シナリオの `language: ja|en`、無宣言なら UI の言語。1 本目の system の末尾に 1 節・あらすじとエピローグにも）— 残 = Phase C 実測
-- 🟡 想起された伏線の役割 spec 41（memoria の `mode: hint | scene`・見せた場面は語り直させず、背景は引用せずに織り込む）— 残 = 実 LLM の測り直し
+- ✅ 語りの言語 spec 40（package.yaml / シナリオの `language: ja|en`、無宣言なら UI の言語。1 本目の system の末尾に 1 節・あらすじとエピローグにも）
+- ✅ 想起された伏線の役割 spec 41（memoria の `mode: hint | scene`・見せた場面は語り直させず、背景は引用せずに 1 ターン 1〜2 点だけ織り込む）
 - ⬜ 語りを会話履歴へ spec 33 は保留（キャッシュ目的では畳んだ）/ Jev による語りの剪定は見送り（failures #106）
 - ✅ 開発者モードのメタ質問 `<meta: …>`
 - ✅ CLI `play`（`--package` は単発・campaign 両方、`--save` / `--resume`、`edit`、`build`、`lint`、`--observe`）
