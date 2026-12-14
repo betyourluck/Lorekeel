@@ -55,6 +55,21 @@ class EndToEnd(unittest.TestCase):
         run.OUT_ROOT, extract.empty_transport, run.APPDATA = self._orig
         self.tmp.cleanup()
 
+    def test_pairs_run_in_parallel_keeps_turn_order_and_retention(self):
+        # 直前 3 ターンの全文 (T5〜T7) と同じターンの summary。T5 の全文の「会社員」は summary に無い = 漏れ。
+        save = (self.saves / "a.yaml").read_text(encoding="utf-8").replace(
+            "recent_narrations: []",
+            'recent_narrations: ["雫は京都に住み源蔵は会社員", "雫の口癖", "雫は大阪にいた"]')
+        write(self.saves / "a.yaml", save)
+        run.main(["pairs", "--dry-run", "--saves", str(self.saves), "--workers", "3"])
+        (d,) = [p for p in self.out.iterdir() if p.name.endswith("-pairs")]
+        with open(d / "pairs.csv", encoding="utf-8-sig") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual([(r["turn"], r["matched"], r["full_total"]) for r in rows],
+                         [("5", "1", "2"), ("6", "0", "0"), ("7", "1", "1")])
+        meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+        self.assertEqual((meta["matched"], meta["full_total"], meta["retention"]), (2, 3, 0.667))
+
     def test_summary_run_then_labeled_report(self):
         run.main(["summary", "--dry-run", "--saves", str(self.saves), "--min-turns", "1", "--workers", "1"])
         (d,) = [p for p in self.out.iterdir() if p.name.endswith("-summary")]

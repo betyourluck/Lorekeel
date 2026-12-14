@@ -87,7 +87,7 @@ def run_turns(ex, items, vocab, source, workers):
         with lock:
             done[0] += 1
             if done[0] % 25 == 0:
-                print(f"  {done[0]}/{len(items)} ターン")
+                print(f"  {done[0]}/{len(items)} ターン", flush=True)
         return turn, r
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
@@ -211,25 +211,36 @@ def cmd_pairs(args):
     saves = corpus.load_saves(Path(args.saves))
     ps = corpus.pairs(saves)[: args.max_pairs] if args.max_pairs else corpus.pairs(saves)
     d = out_dir("pairs")
-    rows, matched, total = [], 0, 0
-    vocab_cache: dict[str, tuple] = {}
     attrs = {s.play_id: s.attributes for s in saves}
-    for i, p in enumerate(ps, 1):
-        if p.package not in vocab_cache:
-            vocab_cache[p.package] = corpus.package_vocab(Path(p.package), attrs.get(p.play_id, {}))
-        vocab = vocab_cache[p.package][0]
+    vocabs = {}
+    for p in ps:  # 語彙は先に読む (スレッドの外で)
+        if p.package not in vocabs:
+            vocabs[p.package] = corpus.package_vocab(Path(p.package), attrs.get(p.play_id, {}))[0]
+    lock = threading.Lock()
+    done = [0]
+
+    def one(p):
+        vocab = vocabs[p.package]
         full, _, _, e1 = extract.extract_claims(ex, p.narration, vocab, p.turn, "full")
         summ, _, _, e2 = extract.extract_claims(ex, corpus.gm_part(p.summary), vocab, p.turn, "summary")
+        with lock:
+            done[0] += 1
+            if done[0] % 10 == 0 or done[0] == len(ps):
+                print(f"  {done[0]}/{len(ps)} 対", flush=True)
+        return p, full, summ, e1 or e2
+
+    rows, matched, total = [], 0, 0
+    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+        results = list(pool.map(one, ps))  # map は入力の順を保つ
+    for p, full, summ, err in results:
         m, t = ledger.retention(full, summ)
-        if not (e1 or e2):
+        if not err:
             matched += m
             total += t
         rows.append({"play": p.play_id, "package": Path(p.package).name, "turn": p.turn, "matched": m, "full_total": t,
                      "full_claims": " / ".join(f"{c.subject}.{c.predicate}={c.value}" for c in full),
                      "summary_claims": " / ".join(f"{c.subject}.{c.predicate}={c.value}" for c in summ),
-                     "error": e1 or e2 or ""})
-        if i % 25 == 0:
-            print(f"  {i}/{len(ps)} 対")
+                     "error": err or ""})
     write_csv(d / "pairs.csv", ["play", "package", "turn", "matched", "full_total", "full_claims", "summary_claims", "error"], rows)
     meta = meta_base(args, ex, "pairs")
     meta.update({"pairs": len(ps), "matched": matched, "full_total": total,
