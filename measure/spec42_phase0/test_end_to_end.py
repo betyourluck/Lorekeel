@@ -1,0 +1,99 @@
+"""spec 42 Phase 0 — 抽出 → 照合 → 分類の表 → 集計と判定を、偽の抽出器で通すテスト。"""
+import csv
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import extract  # noqa: E402
+import report  # noqa: E402
+import run  # noqa: E402
+
+# 要約の文に応じて抜き出す偽の抽出器 (dry-run の transport を差し替える)。
+RULES = {
+    "大阪": {"subject": "雫", "subject_kind": "person", "predicate": "住まい", "value": "大阪"},
+    "京都": {"subject": "雫", "subject_kind": "person", "predicate": "住まい", "value": "京都", "change": True},
+    "会社員": {"subject": "源蔵", "subject_kind": "person", "predicate": "職業", "value": "会社員"},
+    "口癖": {"subject": "雫", "subject_kind": "person", "predicate": "口癖", "value": "だよね"},
+}
+
+
+def fake_transport(body):
+    text = body["messages"][1]["content"]
+    return json.dumps({"claims": [c for k, c in RULES.items() if k in text]}, ensure_ascii=False)
+
+
+def write(p: Path, text: str):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+
+
+class EndToEnd(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.pkg = root / "pkg"
+        write(self.pkg / "package.yaml", "title: t\nplayer:\n  name: 坂上\n")
+        write(self.pkg / "characters" / "shizuku.yaml", "name: 雫\n")
+        write(self.pkg / "characters" / "genzo.yaml", "name: 源蔵\nattributes:\n  職業: 漁師\n")
+        summaries = ["雫は大阪に住む", "雨", "源蔵は会社員だと言う", "雫は京都に住む", "雫の口癖", "雫はまた大阪にいた"]
+        hist = "\n".join(f"- turn: {i}\n  player: p{i}\n  summary: {s}" for i, s in enumerate(summaries, 1))
+        write(root / "saves" / "a.yaml",
+              f"content:\n  kind: package\n  path: {json.dumps(str(self.pkg))}\n"
+              f"state:\n  attributes: {{genzo: {{職業: 漁師}}}}\nhistory:\n{hist}\nrecent_narrations: []\n")
+        self.saves = root / "saves"
+        self.out = root / "out"
+        self._orig = (run.OUT_ROOT, extract.empty_transport, run.APPDATA)
+        run.OUT_ROOT = self.out
+        run.APPDATA = root / "appdata"  # consistency.jsonl は無い
+        extract.empty_transport = fake_transport
+
+    def tearDown(self):
+        run.OUT_ROOT, extract.empty_transport, run.APPDATA = self._orig
+        self.tmp.cleanup()
+
+    def test_summary_run_then_labeled_report(self):
+        run.main(["summary", "--dry-run", "--saves", str(self.saves), "--min-turns", "1", "--workers", "1"])
+        (d,) = [p for p in self.out.iterdir() if p.name.endswith("-summary")]
+        meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+        (play,) = meta["plays"]
+        self.assertEqual((play["claims"], play["transitions"], play["inversions"], play["quarantine"]), (4, 2, 1, 1))
+        self.assertEqual(play["quarantine_by_reason"], {"predicate_out_of_vocab": 1})
+        tag = play["tag"]
+
+        # 未分類のままなら判定は仮で、summary だけでは「やめる」にならない。
+        text, res = report.summarize([d])
+        self.assertEqual(res["unlabeled"], 3)
+        self.assertEqual(res["decision"], "need_fulltext")
+
+        # 遷移を「矛盾」と分類する (抽出器は change=true = 危ない向き)。
+        tpath = d / f"{tag}.transitions.csv"
+        with tpath.open(encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual((rows[0]["prev_value"], rows[0]["next_value"], rows[0]["next_change"]), ("大阪", "京都", "true"))
+        self.assertIn("雫は京都に住む", rows[0]["next_text"])
+        rows[0]["label"] = "矛盾"
+        with tpath.open("w", encoding="utf-8-sig", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+        text, res = report.summarize([d])
+        self.assertEqual(res["decision"], "need_fulltext")  # summary の 1 件は下限で、2 件に届かない
+        self.assertIn("本物の矛盾を変化と判定 1", text)
+        self.assertIn("等級の逆転（attributes）1", text)
+
+        # summary で 2 件目の矛盾 → 下限で既に起きているので「進む」(全文を待たない)。
+        rows[1]["label"] = "矛盾"
+        with tpath.open("w", encoding="utf-8-sig", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+        _, res = report.summarize([d])
+        self.assertEqual(res["decision"], "advance")
+
+
+if __name__ == "__main__":
+    unittest.main()

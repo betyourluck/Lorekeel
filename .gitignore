@@ -25,3 +25,6 @@ manifests/
 
 # 計測の出力 (語りの本文を含む。spec 35 Phase E など)
 /measure/**/out/
+
+# Python のバイトコード (計測の道具 measure/ の Python)
+__pycache__/

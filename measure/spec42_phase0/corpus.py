@@ -1,0 +1,225 @@
+"""spec 42 Phase 0 — 材料の読み込み (セーブ・会話ログ・パッケージ)。LLM は呼ばない。
+
+- セーブ (`%APPDATA%\\jp.lorekeel.app\\saves\\*.yaml`): chronicle の summary (下限の材料) と、
+  `recent_narrations` の全文 (summary と対にして保持率を測る)
+- 会話ログ (アプリの「会話ログの保存」): 語りの全文。最後にロードしたところからしか含まない
+- パッケージ: 述語と subject の語彙、作者の設定 (profile)
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+from ledger import Vocab
+
+
+def clean_path(p: str) -> str:
+    """セーブの content.path は `\\\\?\\` 付きのことがある (同じパッケージが 2 通りに書かれる)。"""
+    p = str(p or "")
+    if p.startswith("\\\\?\\"):
+        p = p[4:]
+    return p
+
+
+@dataclass
+class Turn:
+    turn: int
+    player: str
+    summary: str
+
+
+@dataclass
+class Save:
+    path: Path
+    package: str
+    history: list[Turn]
+    recent: list[str]
+    attributes: dict
+    play_id: str = ""
+
+
+def _play_id(package: str, first: Turn | None) -> str:
+    name = Path(clean_path(package)).name.casefold()
+    head = f"{name}\n{first.player}\n{first.summary}" if first else name
+    return hashlib.sha1(head.encode("utf-8")).hexdigest()[:12]
+
+
+def load_save(path: Path) -> Save | None:
+    d = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(d, dict):
+        return None
+    content = d.get("content") or {}
+    package = clean_path(content.get("path", "")) if isinstance(content, dict) else ""
+    history = [
+        Turn(int(h.get("turn", i + 1)), str(h.get("player") or ""), str(h.get("summary") or ""))
+        for i, h in enumerate(d.get("history") or []) if isinstance(h, dict)
+    ]
+    recent = [str(r) for r in (d.get("recent_narrations") or []) if r]
+    state = d.get("state") or {}
+    s = Save(path=path, package=package, history=history, recent=recent,
+             attributes=state.get("attributes") or {})
+    s.play_id = _play_id(package, history[0] if history else None)
+    return s
+
+
+def load_saves(folder: Path) -> list[Save]:
+    out = []
+    for p in sorted(Path(folder).glob("*.yaml")):
+        try:
+            s = load_save(p)
+        except (yaml.YAMLError, OSError, ValueError) as e:
+            print(f"warn: セーブを読めない {p.name}: {e}")
+            continue
+        if s and s.history:
+            out.append(s)
+    return out
+
+
+def plays(saves: list[Save]) -> list[Save]:
+    """プレイ (最初のターンが同じセーブの束) ごとに最も長いセーブを 1 本。長い順。
+
+    スロット違いは同じプレイの途中の写しか、そこから分かれた枝。枝は最長の 1 本だけを使う
+    (分かれた先どうしを混ぜると、別の筋の値どうしがぶつかって矛盾に見える)。
+    """
+    best: dict[str, Save] = {}
+    for s in saves:
+        cur = best.get(s.play_id)
+        if cur is None or len(s.history) > len(cur.history):
+            best[s.play_id] = s
+    return sorted(best.values(), key=lambda s: (-len(s.history), s.path.name))
+
+
+@dataclass
+class Pair:
+    play_id: str
+    package: str
+    turn: int
+    summary: str
+    narration: str
+
+
+def pairs(saves: list[Save]) -> list[Pair]:
+    """`recent_narrations` (全文) と、同じターンの summary の対。recent は history の末尾に揃う。"""
+    seen = set()
+    out = []
+    for s in saves:
+        n = len(s.recent)
+        if not n or len(s.history) < n:
+            continue
+        for t, narr in zip(s.history[-n:], s.recent):
+            key = (s.play_id, t.turn, t.summary, narr)
+            if key in seen or not t.summary.strip() or not narr.strip():
+                continue
+            seen.add(key)
+            out.append(Pair(s.play_id, s.package, t.turn, t.summary, narr))
+    return sorted(out, key=lambda p: (p.play_id, p.turn))
+
+
+@dataclass
+class LogTurn:
+    turn: int
+    player: str
+    narration: str
+
+
+PLAYER_LINE = re.compile(r"^> (?:あなた|You): (.*)$")
+RESUME = re.compile(r"\(turn (\d+)\)")
+# 作者の文 (✦ ビート・│ 場面・┊ 伏線)・判定・却下とやり直しの行・システムの行は GM の即興ではない。
+EXCLUDE_PREFIXES = ("✦", "🎲", "🎯", "──", "  ", "（GM は", "(The GM tried", "GM は ",
+                    "The GM found", "やり直した理由", "Why it retried")
+
+
+def parse_conversation_log(text: str) -> list[LogTurn]:
+    """会話ログを、プレイヤーの行で区切ったターンの列にする。
+
+    ターン番号は「続きから (turn N)」の後の N+1 から数える (印が無ければ 1 から)。
+    最初のプレイヤーの行より前 (作者の冒頭文) は捨てる。判定の後に続く作者の帰結文は
+    地の文と見分けられないので語りに混ざる (接地の限界)。
+    """
+    turns: list[LogTurn] = []
+    base = 0
+    count = 0
+    cur: LogTurn | None = None
+    body: list[str] = []
+
+    def flush():
+        if cur is not None:
+            cur.narration = re.sub(r"\n{3,}", "\n\n", "\n".join(body)).strip()
+            turns.append(cur)
+
+    for line in text.splitlines():
+        m = PLAYER_LINE.match(line)
+        if m:
+            flush()
+            count += 1
+            cur = LogTurn(turn=base + count, player=m.group(1).strip(), narration="")
+            body = []
+            continue
+        if line.startswith("──"):
+            r = RESUME.search(line)
+            if r:
+                base, count = int(r.group(1)), 0
+            continue
+        if cur is None or line.startswith(EXCLUDE_PREFIXES):
+            continue
+        body.append(line)
+    flush()
+    return turns
+
+
+def _yaml(p: Path):
+    try:
+        return yaml.safe_load(p.read_text(encoding="utf-8"))
+    except (yaml.YAMLError, OSError) as e:
+        print(f"warn: 読めない {p}: {e}")
+        return None
+
+
+def package_vocab(pkg_dir: Path, state_attributes: dict) -> tuple[Vocab, dict[str, str]]:
+    """パッケージから語彙と作者の profile を読む。無ければ state の attributes だけで組む。"""
+    pkg_dir = Path(pkg_dir)
+    characters: dict[str, str] = {}
+    locations: dict[str, str] = {}
+    profiles: dict[str, str] = {}
+    attr_keys: set[str] = set()
+    player_name = ""
+    for ent, kv in (state_attributes or {}).items():
+        attr_keys.update(str(k) for k in (kv or {}))
+    if pkg_dir.is_dir():
+        m = _yaml(pkg_dir / "package.yaml") or {}
+        player = m.get("player") or {}
+        if isinstance(player, dict):
+            player_name = str(player.get("name") or "")
+            if player.get("profile"):
+                profiles["player"] = str(player["profile"])
+            attr_keys.update(str(k) for k in (player.get("attributes") or {}))
+        for cf in sorted((pkg_dir / "characters").glob("*.yaml")):
+            c = _yaml(cf) or {}
+            _add_character(cf.stem, c, characters, profiles, attr_keys)
+        for sf in sorted((pkg_dir / "scenarios").rglob("*.yaml")):
+            sc = _yaml(sf) or {}
+            if not isinstance(sc, dict):
+                continue
+            for lid, loc in (sc.get("locations") or {}).items():
+                name = loc.get("name", "") if isinstance(loc, dict) else ""
+                locations.setdefault(str(lid), str(name or ""))
+            for cid, c in (sc.get("characters") or {}).items():
+                _add_character(str(cid), c or {}, characters, profiles, attr_keys)
+    for ent in (state_attributes or {}):
+        if ent != "player":
+            characters.setdefault(str(ent), "")
+    return Vocab(characters=characters, player_name=player_name, locations=locations,
+                 attr_keys=attr_keys), profiles
+
+
+def _add_character(cid, c, characters, profiles, attr_keys):
+    if not isinstance(c, dict):
+        return
+    characters[cid] = str(c.get("name") or characters.get(cid, ""))
+    if c.get("profile"):
+        profiles[cid] = str(c["profile"])
+    attr_keys.update(str(k) for k in (c.get("attributes") or {}))
