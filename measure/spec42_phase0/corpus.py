@@ -34,6 +34,18 @@ def gm_part(summary: str) -> str:
     return AUTHORED_TAIL.split(summary, maxsplit=1)[0].strip()
 
 
+FALLBACK_CHARS = 80
+
+
+def is_fallback(gm: str) -> bool:
+    """GM が summary を書かなかったターンの代替 (語りの冒頭 80 字 + …、turn.rs)。
+
+    failures #112 (2026-10 に修正) の前は、GM の summary が受け渡しの途中で捨てられ、経緯ログは全部これだった。
+    語りの最初の 1〜2 文しか持たないので、要約の材料としては数えない。80 字未満の語りそのものは見分けられない。
+    """
+    return len(gm) == FALLBACK_CHARS + 1 and gm.endswith("…")
+
+
 @dataclass
 class Turn:
     turn: int
@@ -88,8 +100,13 @@ def load_saves(folder: Path) -> list[Save]:
     return out
 
 
-def plays(saves: list[Save]) -> list[Save]:
-    """プレイ (最初のターンが同じセーブの束) ごとに最も長いセーブを 1 本。長い順。
+def real_summary_count(s: Save) -> int:
+    return sum(1 for t in s.history if not is_fallback(gm_part(t.summary)))
+
+
+def plays(saves: list[Save], by_real_summaries: bool = False) -> list[Save]:
+    """プレイ (最初のターンが同じセーブの束) ごとに最も長いセーブを 1 本。長い順
+    (by_real_summaries なら GM の本物の要約が多い順)。
 
     スロット違いは同じプレイの途中の写しか、そこから分かれた枝。枝は最長の 1 本だけを使う
     (分かれた先どうしを混ぜると、別の筋の値どうしがぶつかって矛盾に見える)。
@@ -99,6 +116,8 @@ def plays(saves: list[Save]) -> list[Save]:
         cur = best.get(s.play_id)
         if cur is None or len(s.history) > len(cur.history):
             best[s.play_id] = s
+    if by_real_summaries:
+        return sorted(best.values(), key=lambda s: (-real_summary_count(s), -len(s.history), s.path.name))
     return sorted(best.values(), key=lambda s: (-len(s.history), s.path.name))
 
 

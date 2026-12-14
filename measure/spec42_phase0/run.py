@@ -180,9 +180,11 @@ def jev_rows(play: corpus.Save) -> list[dict]:
 def cmd_summary(args):
     ex = make_extractor(args)
     saves = corpus.load_saves(Path(args.saves))
-    chosen = [p for p in corpus.plays(saves) if len(p.history) >= args.min_turns][: args.plays]
+    # 本物の要約の多い順。冒頭 80 字の代替 (failures #112 の時期) ばかりのプレイは材料にならない。
+    chosen = [p for p in corpus.plays(saves, by_real_summaries=True)
+              if corpus.real_summary_count(p) >= args.min_turns][: args.plays]
     if not chosen:
-        sys.exit(f"error: {args.min_turns} ターン以上のプレイが無い")
+        sys.exit(f"error: GM の要約が {args.min_turns} ターン以上あるプレイが無い")
     d = out_dir("summary")
     meta = meta_base(args, ex, "summary")
     meta["plays"] = []
@@ -190,12 +192,14 @@ def cmd_summary(args):
     for p in chosen:
         hist = p.history[: args.max_turns] if args.max_turns else p.history
         vocab, _ = corpus.package_vocab(Path(p.package), p.attributes)
-        print(f"{p.play_id} {Path(p.package).name}: {len(hist)} ターン (セーブ {p.path.name})")
-        # 経緯ログの後ろの作者の文 (／出来事・／場面・／判定の結末) は抽出しない。
-        texts = {t.turn: corpus.gm_part(t.summary) for t in hist}
+        # 経緯ログの後ろの作者の文 (／出来事・／場面・／判定の結末) は抽出しない。冒頭 80 字の代替も抽出しない。
+        texts = {t.turn: g for t in hist if not corpus.is_fallback(g := corpus.gm_part(t.summary))}
+        print(f"{p.play_id} {Path(p.package).name}: {len(hist)} ターン、うち GM の要約 {len(texts)} (セーブ {p.path.name})")
         ok, q, rej, failed = run_turns(ex, sorted(texts.items()), vocab, "summary", args.workers)
         info = ledger_outputs(d, p.play_id, p.package, ok, texts, p.attributes, q, rej, failed, seed=args.seed)
         info["save"] = p.path.name
+        info["history_turns"] = len(hist)
+        info["fallback"] = len(hist) - len(texts)
         meta["plays"].append(info)
         jev += jev_rows(p)
     write_csv(d / "jev_flagged.csv", ["play", "turn", "action", "question_id", "score"], jev)

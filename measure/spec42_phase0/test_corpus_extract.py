@@ -65,6 +65,23 @@ class GmPart(unittest.TestCase):
         self.assertEqual(corpus.gm_part("ただの要約"), "ただの要約")
 
 
+class Fallback(unittest.TestCase):
+    def test_eighty_chars_and_ellipsis_is_the_narration_head(self):
+        # GM が summary を書かなかったターンは「語りの冒頭 80 字 + …」(turn.rs、failures #112 の時期は全部これ)。
+        self.assertTrue(corpus.is_fallback("あ" * 80 + "…"))
+        self.assertFalse(corpus.is_fallback("あ" * 79 + "…"))
+        self.assertFalse(corpus.is_fallback("雫は大阪の生まれだと言った。"))
+
+    def test_plays_rank_by_real_summaries(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            head = "あ" * 80 + "…"
+            write(d / "old.yaml", save_yaml("C:\\p\\a", [("a", head)] * 5, []))
+            write(d / "new.yaml", save_yaml("C:\\p\\b", [("b", "本物の要約")] * 3, []))
+            ps = corpus.plays(corpus.load_saves(d), by_real_summaries=True)
+            self.assertEqual([(len(p.history), corpus.real_summary_count(p)) for p in ps], [(3, 3), (5, 0)])
+
+
 class ConversationLog(unittest.TestCase):
     LOG = "\n".join([
         "# 島", "# 保存日時: 2026/12/15 10:00:00", "",

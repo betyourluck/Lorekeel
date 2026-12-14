@@ -72,7 +72,8 @@ def summarize(dirs: list[Path]) -> tuple[str, dict]:
             got, missed, blank = leak(read_csv(d / f"{tag}.leak_sample.csv"))
             unlabeled += t["unlabeled"] + inv["unlabeled"]
             danger += t["contradiction_judged_change"]
-            lines.append(f"- {tag}（{Path(p['package']).name}・{p['turns']} ターン）: 主張 {p['claims']}"
+            fb = f"・冒頭 80 字の代替 {p['fallback']} を除く" if p.get("fallback") else ""
+            lines.append(f"- {tag}（{Path(p['package']).name}・{p['turns']} ターン{fb}）: 主張 {p['claims']}"
                          f"（1 ターン {p['claims'] / max(p['turns'], 1):.2f}）・即興の人物 {p['improvised_people']}・"
                          f"隔離 {p['quarantine']} {p.get('quarantine_by_reason', {})}・失敗 {p['failed']}")
             lines.append(f"  - 遷移 {p['transitions']}: 矛盾 {t['矛盾']} / 変化 {t['変化']} / 抽出誤り {t['抽出誤り']} / "
