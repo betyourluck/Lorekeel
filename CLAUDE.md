@@ -77,7 +77,7 @@ cargo run -p harness --bin play -- spec-vocab / spec-assemble           # 作者
 - ✅ 移動を語るターンに行き先の顔ぶれを見せる spec 39（`present_on_arrival`・出口の行に「着くと居る / ついて来ない」）
 - ✅ 語りの言語 spec 40（package.yaml / シナリオの `language: ja|en`、無宣言なら UI の言語。1 本目の system の末尾に 1 節・あらすじとエピローグにも）
 - ✅ 想起された伏線の役割 spec 41（memoria の `mode: hint | scene`・見せた場面は語り直させず、背景は引用せずに 1 ターン 1〜2 点だけ織り込む）
-- 🟡 即興の設定の台帳 spec 42（GM が語りで決めた設定を別の役割で抽出し、鍵の比較で矛盾を照合する。Muse Memory の claim ledger が前例）— 草案 rev0・決定待ち。最初は既存セーブでの測定だけ
+- 🟡 即興の設定の台帳 spec 42（GM が語りで決めた設定を別の役割で抽出し、鍵の比較で矛盾を照合する。Muse Memory の claim ledger が前例）— 草案 rev1（査読 5 点を反映）・決定待ち。最初は測定だけで、やめる判断は全文の測定でだけ下す
 - ⬜ 語りを会話履歴へ spec 33 は保留（キャッシュ目的では畳んだ）/ Jev による語りの剪定は見送り（failures #106）
 - ✅ 開発者モードのメタ質問 `<meta: …>`
 - ✅ CLI `play`（`--package` は単発・campaign 両方、`--save` / `--resume`、`edit`、`build`、`lint`、`--observe`）
