@@ -47,6 +47,8 @@ QUALIFIER_HINTS: dict[str, str] = {
 
 # 修飾が人物の述語。修飾も subject と同じく id / player / ~名前 に解決する (書き方の違いで鍵が割れないように)。
 PERSON_QUALIFIED = {"呼び方", "関係", "約束"}
+# 値が人物の述語 (修飾は続柄)。値も同じく解決する。
+PERSON_VALUED = {"家族"}
 PLAYER_ALIASES = {"player", "主人公", "あなた", "you"}
 HONORIFICS = ("さん", "ちゃん", "くん", "君", "様", "さま", "先生", "殿")
 SUBJECT_KINDS = {"person", "place", "other"}
@@ -178,7 +180,9 @@ def entrance(raw, turn: int, v: Vocab, grade: str = "improvised", source: str = 
     return ("ok", Claim(
         turn=turn, subject=subject, predicate=pred,
         qualifier=q,
-        value=value, value_norm=normalize(value), grade=grade, change=change,
+        value=value,
+        value_norm=(resolve_subject(value, "person", v) if pred in PERSON_VALUED else None) or normalize(value),
+        grade=grade, change=change,
         comparable=comparable, source=source,
     ), "")
 

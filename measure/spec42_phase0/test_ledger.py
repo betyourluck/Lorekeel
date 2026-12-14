@@ -116,6 +116,14 @@ class PersonQualifier(unittest.TestCase):
         self.assertEqual(claim(1, "player", "関係", "恋人", qualifier="雫ちゃん").qualifier, "shizuku")
         self.assertEqual(claim(1, "player", "約束", "秘密", qualifier="宿屋の主人").qualifier, "~宿屋の主人")
 
+    def test_family_value_is_a_person(self):
+        # 家族は修飾が続柄・値が人物。値の書き方 (雫ちゃん / shizuku) で同じ事実が別の値にならない。
+        a = claim(1, "~星華", "家族", "雫ちゃん", qualifier="母")
+        b = claim(2, "~星華", "家族", "shizuku", qualifier="母")
+        self.assertEqual((a.value_norm, b.value_norm), ("shizuku", "shizuku"))
+        self.assertEqual(ledger.transitions([a, b]), [])
+        self.assertEqual(claim(1, "雫", "家族", "宿屋の主人", qualifier="父").value_norm, "~宿屋の主人")
+
     def test_non_person_qualifier_is_only_normalized(self):
         self.assertEqual(claim(1, "雫", "外見", "黒", qualifier=" 髪 ").qualifier, "髪")
 
