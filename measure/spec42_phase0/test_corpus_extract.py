@@ -56,6 +56,15 @@ class CleanPath(unittest.TestCase):
         self.assertEqual(corpus.clean_path("D:\\x"), "D:\\x")
 
 
+class GmPart(unittest.TestCase):
+    def test_authored_tails_are_cut(self):
+        # 経緯ログの summary の後ろに機械が連結する作者の文 (turn.rs) は GM の即興ではない。
+        s = "雫は大阪の生まれだと言った。／出来事: あなたは孤島の生存者だ。／場面: 灯台の…／判定の結末: 槍を作った"
+        self.assertEqual(corpus.gm_part(s), "雫は大阪の生まれだと言った。")
+        self.assertEqual(corpus.gm_part("／判定の結末: 成功"), "")
+        self.assertEqual(corpus.gm_part("ただの要約"), "ただの要約")
+
+
 class ConversationLog(unittest.TestCase):
     LOG = "\n".join([
         "# 島", "# 保存日時: 2026/12/15 10:00:00", "",
@@ -97,6 +106,7 @@ class PackageVocab(unittest.TestCase):
             self.assertEqual(v.locations, {"beach": "砂浜", "forest": ""})
             self.assertEqual(v.attr_keys, {"職業", "年齢"})
             self.assertEqual(profiles, {"player": "44 歳の会社員", "momoka": "23 歳", "genzo": "漁師"})
+            self.assertEqual(v.notes["momoka"], "23 歳")
 
     def test_missing_package_falls_back_to_state(self):
         v, profiles = corpus.package_vocab(Path("Z:/no/such/package"), {"momoka": {"職業": "会社員"}})
@@ -128,6 +138,13 @@ class Prompt(unittest.TestCase):
         self.assertIn("優先してこのキーを使う", system)
         self.assertLess(system.index("職業・所属"), system.rindex("- 職業"))
         self.assertIn("3", user)
+
+    def test_prompt_carries_character_notes_for_aliases(self):
+        # 表示名が「モモカ」でも語りが姓で呼ぶことがある。profile の冒頭を添えて id へ寄せさせる。
+        v = Vocab(characters={"momoka": "モモカ"}, notes={"momoka": "山之内桃華。23 歳の部下"})
+        system, _ = extract.build_prompt("x", v, turn=1, source="summary")
+        self.assertIn("山之内桃華", system)
+        self.assertIn("別の呼び方", system)
 
 
 class Cache(unittest.TestCase):

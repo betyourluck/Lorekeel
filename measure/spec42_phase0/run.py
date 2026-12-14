@@ -191,8 +191,9 @@ def cmd_summary(args):
         hist = p.history[: args.max_turns] if args.max_turns else p.history
         vocab, _ = corpus.package_vocab(Path(p.package), p.attributes)
         print(f"{p.play_id} {Path(p.package).name}: {len(hist)} ターン (セーブ {p.path.name})")
-        ok, q, rej, failed = run_turns(ex, [(t.turn, t.summary) for t in hist], vocab, "summary", args.workers)
-        texts = {t.turn: t.summary for t in hist}
+        # 経緯ログの後ろの作者の文 (／出来事・／場面・／判定の結末) は抽出しない。
+        texts = {t.turn: corpus.gm_part(t.summary) for t in hist}
+        ok, q, rej, failed = run_turns(ex, sorted(texts.items()), vocab, "summary", args.workers)
         info = ledger_outputs(d, p.play_id, p.package, ok, texts, p.attributes, q, rej, failed, seed=args.seed)
         info["save"] = p.path.name
         meta["plays"].append(info)
@@ -214,7 +215,7 @@ def cmd_pairs(args):
             vocab_cache[p.package] = corpus.package_vocab(Path(p.package), attrs.get(p.play_id, {}))
         vocab = vocab_cache[p.package][0]
         full, _, _, e1 = extract.extract_claims(ex, p.narration, vocab, p.turn, "full")
-        summ, _, _, e2 = extract.extract_claims(ex, p.summary, vocab, p.turn, "summary")
+        summ, _, _, e2 = extract.extract_claims(ex, corpus.gm_part(p.summary), vocab, p.turn, "summary")
         m, t = ledger.retention(full, summ)
         if not (e1 or e2):
             matched += m

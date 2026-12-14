@@ -25,6 +25,15 @@ def clean_path(p: str) -> str:
     return p
 
 
+# 経緯ログの summary の後ろに機械が連結する作者の文 (harness の turn.rs: ビート・見せた場面・判定の結末)。
+AUTHORED_TAIL = re.compile(r"／(?:出来事|場面|判定の結末): ")
+
+
+def gm_part(summary: str) -> str:
+    """summary のうち GM が書いた部分。作者の文を即興として抽出しないために切る。"""
+    return AUTHORED_TAIL.split(summary, maxsplit=1)[0].strip()
+
+
 @dataclass
 class Turn:
     turn: int
@@ -212,8 +221,12 @@ def package_vocab(pkg_dir: Path, state_attributes: dict) -> tuple[Vocab, dict[st
     for ent in (state_attributes or {}):
         if ent != "player":
             characters.setdefault(str(ent), "")
+    notes = {k: re.sub(r"\s+", " ", v).strip()[:NOTE_CHARS] for k, v in profiles.items()}
     return Vocab(characters=characters, player_name=player_name, locations=locations,
-                 attr_keys=attr_keys), profiles
+                 attr_keys=attr_keys, notes=notes), profiles
+
+
+NOTE_CHARS = 80
 
 
 def _add_character(cid, c, characters, profiles, attr_keys):

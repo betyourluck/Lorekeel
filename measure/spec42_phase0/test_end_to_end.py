@@ -39,8 +39,8 @@ class EndToEnd(unittest.TestCase):
         write(self.pkg / "package.yaml", "title: t\nplayer:\n  name: 坂上\n")
         write(self.pkg / "characters" / "shizuku.yaml", "name: 雫\n")
         write(self.pkg / "characters" / "genzo.yaml", "name: 源蔵\nattributes:\n  職業: 漁師\n")
-        summaries = ["雫は大阪に住む", "雨", "源蔵は会社員だと言う", "雫は京都に住む", "雫の口癖", "雫はまた大阪にいた"]
-        hist = "\n".join(f"- turn: {i}\n  player: p{i}\n  summary: {s}" for i, s in enumerate(summaries, 1))
+        summaries = ["雫は大阪に住む", "雨／出来事: 源蔵は会社員だった", "源蔵は会社員だと言う", "雫は京都に住む", "雫の口癖", "雫はまた大阪にいた"]
+        hist = "\n".join(f"- turn: {i}\n  player: p{i}\n  summary: {json.dumps(s, ensure_ascii=False)}" for i, s in enumerate(summaries, 1))
         write(root / "saves" / "a.yaml",
               f"content:\n  kind: package\n  path: {json.dumps(str(self.pkg))}\n"
               f"state:\n  attributes: {{genzo: {{職業: 漁師}}}}\nhistory:\n{hist}\nrecent_narrations: []\n")

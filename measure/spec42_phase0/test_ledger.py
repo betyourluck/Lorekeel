@@ -106,6 +106,20 @@ class Entrance(unittest.TestCase):
         self.assertEqual((status, c.value_norm), ("ok", "17"))
 
 
+class PersonQualifier(unittest.TestCase):
+    def test_person_qualifier_is_resolved_like_a_subject(self):
+        # 呼び方・関係・約束の相手は人物。書き方が違っても同じ鍵になる。
+        a = claim(1, "雫", "呼び方", "お兄ちゃん", qualifier="坂上さん")
+        b = claim(2, "雫", "呼び方", "兄さん", qualifier="player")
+        self.assertEqual((a.qualifier, b.qualifier), ("player", "player"))
+        self.assertEqual(len(ledger.transitions([a, b])), 1)
+        self.assertEqual(claim(1, "player", "関係", "恋人", qualifier="雫ちゃん").qualifier, "shizuku")
+        self.assertEqual(claim(1, "player", "約束", "秘密", qualifier="宿屋の主人").qualifier, "~宿屋の主人")
+
+    def test_non_person_qualifier_is_only_normalized(self):
+        self.assertEqual(claim(1, "雫", "外見", "黒", qualifier=" 髪 ").qualifier, "髪")
+
+
 class Transitions(unittest.TestCase):
     def test_different_value_on_same_key_is_one_transition(self):
         ts = ledger.transitions([claim(3, "雫", "住まい", "大阪"), claim(10, "雫", "住まい", "京都")])

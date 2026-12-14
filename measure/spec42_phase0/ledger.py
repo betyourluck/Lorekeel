@@ -45,6 +45,8 @@ QUALIFIER_HINTS: dict[str, str] = {
     "約束": "相手",
 }
 
+# 修飾が人物の述語。修飾も subject と同じく id / player / ~名前 に解決する (書き方の違いで鍵が割れないように)。
+PERSON_QUALIFIED = {"呼び方", "関係", "約束"}
 PLAYER_ALIASES = {"player", "主人公", "あなた", "you"}
 HONORIFICS = ("さん", "ちゃん", "くん", "君", "様", "さま", "先生", "殿")
 SUBJECT_KINDS = {"person", "place", "other"}
@@ -72,6 +74,7 @@ class Vocab:
     player_name: str = ""
     locations: dict[str, str] = field(default_factory=dict)  # id -> 表示名
     attr_keys: set[str] = field(default_factory=set)
+    notes: dict[str, str] = field(default_factory=dict)  # id -> profile の冒頭 (別の呼び方を id へ寄せる手がかり)
 
     def predicates(self) -> dict[str, tuple[bool, bool]]:
         p = dict(PREDICATES)
@@ -169,9 +172,12 @@ def entrance(raw, turn: int, v: Vocab, grade: str = "improvised", source: str = 
     subject = resolve_subject(subject_raw, kind, v)
     if subject is None:
         return ("quarantine", None, "subject_unresolved")
+    q = ""
+    if qualified:
+        q = (resolve_subject(qualifier, "person", v) if pred in PERSON_QUALIFIED else None) or normalize(qualifier)
     return ("ok", Claim(
         turn=turn, subject=subject, predicate=pred,
-        qualifier=normalize(qualifier) if qualified else "",
+        qualifier=q,
         value=value, value_norm=normalize(value), grade=grade, change=change,
         comparable=comparable, source=source,
     ), "")

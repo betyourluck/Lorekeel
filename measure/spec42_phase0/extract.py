@@ -25,7 +25,10 @@ class ParseError(Exception):
 
 
 def build_prompt(text: str, v: Vocab, turn: int, source: str) -> tuple[str, str]:
-    people = "\n".join(f"- {cid}（{name or '名前の記載なし'}）" for cid, name in v.characters.items()) or "- （なし）"
+    people = "\n".join(
+        f"- {cid}（{name or '名前の記載なし'}）" + (f" — {v.notes[cid]}" if v.notes.get(cid) else "")
+        for cid, name in v.characters.items()) or "- （なし）"
+    player_note = f" — {v.notes['player']}" if v.notes.get("player") else ""
     places = "\n".join(f"- {lid}（{name or lid}）" for lid, name in v.locations.items()) or "- （なし）"
     preds = []
     for p, (qualified, comparable) in ledger.PREDICATES.items():
@@ -46,13 +49,14 @@ def build_prompt(text: str, v: Vocab, turn: int, source: str) -> tuple[str, str]
 設定が無ければ {{"claims": []}}。
 
 - subject: 下の人物か場所の id。主人公は "player"。一覧に無い人物は文章中の名前をそのまま書く
+  文章は一覧の人物を別の呼び方（姓・下の名前・愛称）で呼ぶことがある。説明から同じ人物と分かるなら id を書く
 - subject_kind: 人物なら "person"、場所なら "place"、それ以外は "other"
 - predicate: 下の語彙のどれかを一字一句そのまま。語彙に無い種類の設定は書かない
-- qualifier: 語彙に「修飾」とあるものだけ書く。それ以外は ""
+- qualifier: 語彙に「修飾」とあるものだけ書く。それ以外は ""。修飾が人物（相手）のときも subject と同じく id で書く
 - value: 値を短く、文章の言葉で
 - change: この文章の中で値が変わった（引っ越した・改名した・関係が変わった など）と書かれているときだけ true
 
-人物（主人公は player = {v.player_name or '名前の記載なし'}）:
+人物（主人公は player = {v.player_name or '名前の記載なし'}{player_note}）:
 {people}
 
 場所:
