@@ -112,7 +112,7 @@ def ledger_outputs(d: Path, tag: str, package: str, claims, texts: dict[int, str
         "qualifier": t.next.qualifier, "prev_turn": t.prev.turn, "prev_value": t.prev.value,
         "next_turn": t.next.turn, "next_value": t.next.value, "next_change": str(t.next.change).lower(),
         "prev_text": snip(texts.get(t.prev.turn, "")), "next_text": snip(texts.get(t.next.turn, "")),
-        "label": "", "note": "",
+        "hint": ledger.hint(t.prev.value_norm, t.next.value_norm), "label": "", "note": "",
     } for t in trans]
     i_rows = [{
         "play": tag, "package": Path(package).name, "subject": i.claim.subject, "predicate": i.claim.predicate,
@@ -132,7 +132,7 @@ def ledger_outputs(d: Path, tag: str, package: str, claims, texts: dict[int, str
     write_jsonl(d / f"{tag}.failed.jsonl", failed)
     write_csv(d / f"{tag}.transitions.csv", list(t_rows[0]) if t_rows else
               ["play", "package", "subject", "predicate", "qualifier", "prev_turn", "prev_value", "next_turn",
-               "next_value", "next_change", "prev_text", "next_text", "label", "note"], t_rows)
+               "next_value", "next_change", "prev_text", "next_text", "hint", "label", "note"], t_rows)
     write_csv(d / f"{tag}.inversions.csv", ["play", "package", "subject", "predicate", "turn", "value",
                                             "authored_value", "text", "label", "note"], i_rows)
     write_csv(d / f"{tag}.leak_sample.csv", ["play", "turn", "text", "extracted", "extracted_count", "missed", "note"], l_rows)
@@ -254,7 +254,8 @@ def cmd_log(args):
     turns = corpus.parse_conversation_log(text)
     if not turns:
         sys.exit("error: プレイヤーの行が 1 つも無い (会話ログの形か確かめる)")
-    attributes = {}
+    # 会話ログに attributes は無い。作者がパッケージに宣言した値 (初期値) を作者の行として使う。
+    attributes = corpus.package_attributes(Path(args.package))
     vocab, _ = corpus.package_vocab(Path(args.package), attributes)
     d = out_dir("log")
     tag = Path(args.log).stem[:40]
@@ -263,7 +264,7 @@ def cmd_log(args):
     texts = {t.turn: t.narration for t in turns}
     meta = meta_base(args, ex, "log")
     meta["plays"] = [ledger_outputs(d, tag, args.package, ok, texts, attributes, q, rej, failed, seed=args.seed)]
-    meta["note"] = "attributes は会話ログに無いので等級の逆転は数えない (inversions は空)"
+    meta["note"] = "等級の逆転の作者の値はパッケージの attributes の初期値 (プレイ中の set_attribute は見えない)"
     finish(d, meta, ex)
 
 

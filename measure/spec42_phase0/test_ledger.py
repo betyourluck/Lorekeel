@@ -128,6 +128,14 @@ class PersonQualifier(unittest.TestCase):
         self.assertEqual(claim(1, "雫", "外見", "黒", qualifier=" 髪 ").qualifier, "髪")
 
 
+class Hint(unittest.TestCase):
+    def test_containment_is_a_spelling_hint(self):
+        # 外見のような自由に書ける値は「透き通った碧眼 → 碧眼」の言い換えで遷移になる。分類の手がかりだけ付ける。
+        self.assertEqual(ledger.hint("透き通った碧眼", "碧眼"), "包含")
+        self.assertEqual(ledger.hint("碧眼", "透き通った碧眼"), "包含")
+        self.assertEqual(ledger.hint("大阪", "京都"), "")
+
+
 class Transitions(unittest.TestCase):
     def test_different_value_on_same_key_is_one_transition(self):
         ts = ledger.transitions([claim(3, "雫", "住まい", "大阪"), claim(10, "雫", "住まい", "京都")])

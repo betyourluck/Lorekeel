@@ -144,6 +144,10 @@ class PackageVocab(unittest.TestCase):
             self.assertEqual(v.attr_keys, {"職業", "年齢"})
             self.assertEqual(profiles, {"player": "44 歳の会社員", "momoka": "23 歳", "genzo": "漁師"})
             self.assertEqual(v.notes["momoka"], "23 歳")
+            # 作者の attributes の値 (会話ログの測定で等級の逆転に使う)。
+            write(d / "package.yaml", "title: 島\nplayer:\n  name: 坂上\n  attributes: {身分: 平民}\n")
+            self.assertEqual(corpus.package_attributes(d),
+                             {"player": {"身分": "平民"}, "momoka": {"職業": "会社員"}})
 
     def test_missing_package_falls_back_to_state(self):
         v, profiles = corpus.package_vocab(Path("Z:/no/such/package"), {"momoka": {"職業": "会社員"}})

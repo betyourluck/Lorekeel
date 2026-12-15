@@ -70,6 +70,25 @@ class EndToEnd(unittest.TestCase):
         meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
         self.assertEqual((meta["matched"], meta["full_total"], meta["retention"]), (2, 3, 0.667))
 
+    def test_log_run_uses_package_attributes_and_hints_rewording(self):
+        RULES_LOG = {
+            "透明": {"subject": "雫", "subject_kind": "person", "predicate": "外見", "qualifier": "目", "value": "透き通った碧眼"},
+            "碧色": {"subject": "雫", "subject_kind": "person", "predicate": "外見", "qualifier": "目", "value": "碧眼"},
+            "会社員": {"subject": "源蔵", "subject_kind": "person", "predicate": "職業", "value": "会社員"},
+        }
+        extract.empty_transport = lambda body: json.dumps(
+            {"claims": [c for k, c in RULES_LOG.items() if k in body["messages"][1]["content"]]}, ensure_ascii=False)
+        log = self.saves.parent / "log.txt"
+        write(log, "> あなた: 見る\n\n雫の目は透明だった。\n\n> あなた: 話す\n\n碧色の目の雫。源蔵は会社員だと言う。\n")
+        run.main(["log", "--dry-run", "--log", str(log), "--package", str(self.pkg), "--workers", "1"])
+        (d,) = [p for p in self.out.iterdir() if p.name.endswith("-log")]
+        with open(d / "log.transitions.csv", encoding="utf-8-sig") as f:
+            (t,) = list(csv.DictReader(f))
+        self.assertEqual((t["prev_value"], t["next_value"], t["hint"]), ("透き通った碧眼", "碧眼", "包含"))
+        with open(d / "log.inversions.csv", encoding="utf-8-sig") as f:
+            (i,) = list(csv.DictReader(f))
+        self.assertEqual((i["subject"], i["value"], i["authored_value"]), ("genzo", "会社員", "漁師"))
+
     def test_summary_run_then_labeled_report(self):
         run.main(["summary", "--dry-run", "--saves", str(self.saves), "--min-turns", "1", "--workers", "1"])
         (d,) = [p for p in self.out.iterdir() if p.name.endswith("-summary")]

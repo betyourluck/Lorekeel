@@ -193,6 +193,13 @@ class Transition:
     next: Claim
 
 
+def hint(prev_norm: str, next_norm: str) -> str:
+    """分類の手がかり。片方がもう片方を含むなら言い換え (表記揺れ) の候補。判定はしない。"""
+    if prev_norm and next_norm and (prev_norm in next_norm or next_norm in prev_norm):
+        return "包含"
+    return ""
+
+
 def transitions(claims: list[Claim]) -> list[Transition]:
     """同じ鍵で値が変わった箇所 (ターン順)。A→B→A は 2 件。記録だけの述語は数えない。"""
     groups: dict[tuple, list[Claim]] = {}

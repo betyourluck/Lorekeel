@@ -277,6 +277,33 @@ def package_vocab(pkg_dir: Path, state_attributes: dict) -> tuple[Vocab, dict[st
 NOTE_CHARS = 80
 
 
+def package_attributes(pkg_dir: Path) -> dict[str, dict[str, str]]:
+    """作者が宣言した attributes の値 (entity -> {key: value})。プレイ中の set_attribute は見えない (初期値だけ)。"""
+    pkg_dir = Path(pkg_dir)
+    out: dict[str, dict[str, str]] = {}
+
+    def add(ent, attrs):
+        if isinstance(attrs, dict) and attrs:
+            out.setdefault(ent, {}).update({str(k): str(v) for k, v in attrs.items()})
+
+    if not pkg_dir.is_dir():
+        return out
+    player = (_yaml(pkg_dir / "package.yaml") or {}).get("player") or {}
+    if isinstance(player, dict):
+        add("player", player.get("attributes"))
+    for cf in sorted((pkg_dir / "characters").glob("*.yaml")):
+        c = _yaml(cf) or {}
+        if isinstance(c, dict):
+            add(cf.stem, c.get("attributes"))
+    for sf in sorted((pkg_dir / "scenarios").rglob("*.yaml")):
+        sc = _yaml(sf) or {}
+        if isinstance(sc, dict):
+            for cid, c in (sc.get("characters") or {}).items():
+                if isinstance(c, dict):
+                    add(str(cid), c.get("attributes"))
+    return out
+
+
 def _add_character(cid, c, characters, profiles, attr_keys):
     if not isinstance(c, dict):
         return
