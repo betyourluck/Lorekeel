@@ -103,6 +103,26 @@ class ConversationLog(unittest.TestCase):
         self.assertEqual(turns[1].narration, "")
         self.assertEqual(turns[2].narration, "Morning came.")
 
+    def test_multiline_player_input_check_outcome_goal_and_epilogue_are_not_narration(self):
+        # 2026-12-16 の実物 (01_claris、32 ターンで結末) の末尾と同じ並び。
+        log = "\n".join([
+            "> あなた: 帳簿を取る。", "それじゃ。僕は廊下に出る", "",
+            "アランは帳簿を懐へ収めた。", "アイシャ「生きて出られると思っているの？」", "",
+            "🎯 player のSTR判定: d100=75 > 70 → 失敗", "アイシャの素早い動きに、アランは深手を負った。", "",
+            "アランは膝をつき、剣を取り落とした。", "",
+            "── 🎉 結末「届かぬ手」に到達した。 ──", "",
+            "── ―― エピローグ ―― ──", "",
+            "数日の後、セシリアはアーベル伯に嫁いだ。", "",
+        ])
+        (t,) = corpus.parse_conversation_log(log)
+        self.assertEqual(t.player, "帳簿を取る。\nそれじゃ。僕は廊下に出る")
+        self.assertEqual(t.narration, "アランは帳簿を懐へ収めた。\nアイシャ「生きて出られると思っているの？」")
+
+    def test_goal_line_without_authored_text_keeps_the_narration(self):
+        log = "> あなた: 進む\n\n扉が開いた。\n\n── 🎉 クリア。goal に到達した。 ──\n\n> You: next\n\nAfter.\n"
+        turns = corpus.parse_conversation_log(log)
+        self.assertEqual([t.narration for t in turns], ["扉が開いた。", "After."])
+
     def test_without_resume_marker_turns_start_at_one(self):
         turns = corpus.parse_conversation_log("> あなた: a\n\nb\n")
         self.assertEqual([(t.turn, t.narration) for t in turns], [(1, "b")])

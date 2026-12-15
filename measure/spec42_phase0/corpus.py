@@ -156,45 +156,74 @@ class LogTurn:
 
 PLAYER_LINE = re.compile(r"^> (?:あなた|You): (.*)$")
 RESUME = re.compile(r"\(turn (\d+)\)")
-# 作者の文 (✦ ビート・│ 場面・┊ 伏線)・判定・却下とやり直しの行・システムの行は GM の即興ではない。
+# 作者の文 (✦ ビート・│ 場面・┊ 伏線)・却下とやり直しの行は GM の即興ではない (行ごとに外す)。
 EXCLUDE_PREFIXES = ("✦", "🎲", "🎯", "──", "  ", "（GM は", "(The GM tried", "GM は ",
                     "The GM found", "やり直した理由", "Why it retried")
+# 判定のまとまり (🎯 / 🎲 の行と、その直後の作者の結末文) はまとまりごと外す。
+CHECK_PREFIXES = ("🎯", "🎲")
+# 結末と章替わりのシステムの行 (messages.ts の clearedNamed / clearedGeneric / transitionTo)。
+GOAL_LINE = re.compile(r"🎉|次の章|next chapter", re.IGNORECASE)
+# エピローグ (spec 11) は別の役割の文。見出しから次のプレイヤーの行まで外す。
+EPILOGUE_LINE = re.compile(r"―― (?:エピローグ|Epilogue) ――")
 
 
 def parse_conversation_log(text: str) -> list[LogTurn]:
     """会話ログを、プレイヤーの行で区切ったターンの列にする。
 
+    会話ログ (app の `formatLog`) は 1 エントリを空行で区切る。まとまり (空行で区切られた行の束) を単位に読む:
+    プレイヤーのまとまりは 2 行目以降も入力 / 判定のまとまりは帰結文ごと外す / 結末の行の直前のまとまりは
+    作者の結末文 (goal_narration) — ただしそのターンの最初のまとまりなら GM の語りなので残す /
+    エピローグの見出しの後は次のプレイヤーの行まで外す。
     ターン番号は「続きから (turn N)」の後の N+1 から数える (印が無ければ 1 から)。
-    最初のプレイヤーの行より前 (作者の冒頭文) は捨てる。判定の後に続く作者の帰結文は
-    地の文と見分けられないので語りに混ざる (接地の限界)。
+    最初のプレイヤーの行より前 (作者の冒頭文) は捨てる。
+    接地の限界: 結末文の無い結末で、そのターンの語りが 2 まとまり以上あると、最後のまとまりを結末文と取り違える。
     """
     turns: list[LogTurn] = []
     base = 0
     count = 0
     cur: LogTurn | None = None
-    body: list[str] = []
+    kept: list[str] = []
+    prev_kept = False
+    skipping = False
 
     def flush():
         if cur is not None:
-            cur.narration = re.sub(r"\n{3,}", "\n\n", "\n".join(body)).strip()
+            cur.narration = "\n\n".join(kept).strip()
             turns.append(cur)
 
-    for line in text.splitlines():
-        m = PLAYER_LINE.match(line)
+    text = text.replace("\r\n", "\n")
+    for block in re.split(r"\n[ \t]*\n", text):
+        lines = [ln for ln in block.split("\n") if ln.strip()]
+        if not lines:
+            continue
+        first = lines[0]
+        m = PLAYER_LINE.match(first)
         if m:
             flush()
             count += 1
-            cur = LogTurn(turn=base + count, player=m.group(1).strip(), narration="")
-            body = []
+            player = "\n".join([m.group(1).strip()] + [ln.strip() for ln in lines[1:]])
+            cur = LogTurn(turn=base + count, player=player, narration="")
+            kept, prev_kept, skipping = [], False, False
             continue
-        if line.startswith("──"):
-            r = RESUME.search(line)
+        if first.startswith("──"):
+            r = RESUME.search(first)
             if r:
                 base, count = int(r.group(1)), 0
+            elif EPILOGUE_LINE.search(first):
+                skipping = True
+            elif GOAL_LINE.search(first) and prev_kept and len(kept) >= 2:
+                kept.pop()
+            prev_kept = False
             continue
-        if cur is None or line.startswith(EXCLUDE_PREFIXES):
+        if cur is None or skipping or first.startswith(CHECK_PREFIXES):
+            prev_kept = False
             continue
-        body.append(line)
+        body = [ln for ln in lines if not ln.startswith(EXCLUDE_PREFIXES)]
+        if body:
+            kept.append("\n".join(body))
+            prev_kept = True
+        else:
+            prev_kept = False
     flush()
     return turns
 
