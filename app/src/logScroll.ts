@@ -30,3 +30,44 @@ export interface ScrollMetrics {
 export function isNearBottom(m: ScrollMetrics): boolean {
   return m.scrollHeight - m.scrollTop - m.clientHeight < NEAR_BOTTOM_PX;
 }
+
+/**
+ * 部品が外れる直前の読み位置 (2026-12-16、ユーザー報告「編集モードや画像モードから戻るたびに
+ * メッセージが先頭に戻って、どこを読んでいたか見失う」)。
+ *
+ * 会話ログ (`ConversationLog.vue`) は App.vue の `v-if` / `v-else` で編集モード (spec 28) と
+ * 挿絵の履歴ページ (spec 37) に差し替えられる。差し替えは部品の破棄で、戻ると流れる要素が新しく
+ * 作られて `scrollTop` は 0 から始まる。ゆえに位置は部品の外に覚える。
+ *
+ * **末尾を見ていた人は位置でなく「末尾」を覚える**。離れている間に中身の高さが変わっても
+ * (本文の文字サイズ・右ペインの幅)、戻ったら最新が見えているのが自然で、最新へ飛ぶボタンが
+ * 不意に出ることもない。
+ */
+export interface SavedLogScroll {
+  top: number;
+  atBottom: boolean;
+}
+
+/** 戻ったときに当てる `scrollTop`。末尾を見ていたなら今の中身の末尾。 */
+export function restoredScrollTop(
+  saved: SavedLogScroll,
+  m: Pick<ScrollMetrics, "scrollHeight" | "clientHeight">,
+): number {
+  return saved.atBottom ? Math.max(0, m.scrollHeight - m.clientHeight) : saved.top;
+}
+
+/**
+ * 覚えた位置の置き場。**鍵はログの配列そのもの** — 新規・ロードは store がログを新しい配列に
+ * 差し替える (`this.log = [...]`) ので、別の盤面の位置を持ち越さない (古い鍵は WeakMap ごと消える)。
+ * 行の追加は同じ配列への push なので、同じ盤面の間は鍵が変わらない。
+ * 呼ぶ側は reactive の proxy でなく `toRaw` した配列を渡す。
+ */
+const saved = new WeakMap<object, SavedLogScroll>();
+
+export function rememberLogScroll(log: object, position: SavedLogScroll): void {
+  saved.set(log, position);
+}
+
+export function recallLogScroll(log: object): SavedLogScroll | undefined {
+  return saved.get(log);
+}

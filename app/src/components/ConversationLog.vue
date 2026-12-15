@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, toRaw } from "vue";
 
 import { useGameStore, degreeLabel, statRollLine } from "../stores/game";
 import type { StatRollView } from "../types/api";
 import { t } from "../i18n";
-import { isNearBottom } from "../logScroll";
+import { isNearBottom, recallLogScroll, rememberLogScroll, restoredScrollTop } from "../logScroll";
 import { PLAYER_SPEAKER } from "../tts";
 import DiceReveal from "./DiceReveal.vue";
 import DecisionPanel from "./DecisionPanel.vue";
@@ -58,9 +58,15 @@ onMounted(() => {
     resizes = new ResizeObserver(syncAtBottom);
     resizes.observe(el);
   }
+  // 編集モード・挿絵の履歴ページから戻ったら、外れる前の読み位置へ戻す (logScroll.ts の
+  // rememberLogScroll)。同じ盤面のログにだけ効く — 新規・ロードの後は従来どおり先頭から。
+  const back = recallLogScroll(toRaw(game.log));
+  if (back) el.scrollTop = restoredScrollTop(back, el);
   syncAtBottom();
 });
 onBeforeUnmount(() => {
+  const el = scroller.value;
+  if (el) rememberLogScroll(toRaw(game.log), { top: el.scrollTop, atBottom: isNearBottom(el) });
   mutations?.disconnect();
   resizes?.disconnect();
   // 部品が外れる (編集モード・挿絵の履歴ページ・ゲーム未開始) ときは、操作列を定位置へ戻す。

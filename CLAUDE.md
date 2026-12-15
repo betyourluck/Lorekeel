@@ -109,7 +109,7 @@ cargo run -p harness --bin play -- spec-vocab / spec-assemble           # 作者
 
 ## テスト数
 
-- 2026-12-02: workspace **548**（gm_core 185 + harness 242 + play の bin 10 + 統合 2 + llm_client 109、live 8 本は ignored）/ app backend **99**（ignored 13）/ frontend **270**（unit + mount）。
+- 2026-12-02: workspace **548**（gm_core 185 + harness 242 + play の bin 10 + 統合 2 + llm_client 109、live 8 本は ignored）/ app backend **99**（ignored 13）/ frontend **277**（unit + mount、2026-12-16）。
 - 数える手順は 3 本: `cargo test --workspace` / `cd app/src-tauri && cargo test` / `cd app && npm test`。**frontend は `npm run build`（vue-tsc）も走らせる** — vitest は型検査をしない（2026-09-21 に vitest 緑のまま vue-tsc が落ちていた）。
 - テストを足した回はここを書き換える（足した回に数を直さないのが前科のある穴）。これまでの内訳の推移は `docs/ledger/status.md` の「合計」の行。
 
