@@ -118,6 +118,19 @@ class ConversationLog(unittest.TestCase):
         self.assertEqual(t.player, "帳簿を取る。\nそれじゃ。僕は廊下に出る")
         self.assertEqual(t.narration, "アランは帳簿を懐へ収めた。\nアイシャ「生きて出られると思っているの？」")
 
+    def test_failed_turn_is_dropped_and_not_counted(self):
+        # 2026-12-16 以降のアプリは通らなかったターンを `── ⚠ … ──` の 1 行で残す (game.ts の logTurnFailure)。
+        # 失敗した入力はエンジンのターンを進めないので、数えずに捨てる (番号が backend とずれない)。
+        log = "\n".join([
+            "> あなた: 進む", "", "── ⚠ このターンは通りませんでした: Error: 500 ──", "",
+            "> あなた: 進む", "", "扉が開いた。", "",
+            "> You: look", "", "── ⚠ This turn did not go through: timeout ──", "",
+            "> You: look", "", "A hall.", "",
+        ])
+        turns = corpus.parse_conversation_log(log)
+        self.assertEqual([(t.turn, t.player, t.narration) for t in turns],
+                         [(1, "進む", "扉が開いた。"), (2, "look", "A hall.")])
+
     def test_goal_line_without_authored_text_keeps_the_narration(self):
         log = "> あなた: 進む\n\n扉が開いた。\n\n── 🎉 クリア。goal に到達した。 ──\n\n> You: next\n\nAfter.\n"
         turns = corpus.parse_conversation_log(log)

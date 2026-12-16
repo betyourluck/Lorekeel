@@ -165,6 +165,8 @@ CHECK_PREFIXES = ("🎯", "🎲")
 GOAL_LINE = re.compile(r"🎉|次の章|next chapter", re.IGNORECASE)
 # エピローグ (spec 11) は別の役割の文。見出しから次のプレイヤーの行まで外す。
 EPILOGUE_LINE = re.compile(r"―― (?:エピローグ|Epilogue) ――")
+# 通らなかったターン (messages.ts の log.turnFailed、2026-12-16〜)。そのターンは捨てて数えない。
+FAILED_LINE = re.compile(r"⚠ (?:このターンは通りませんでした|This turn did not go through)")
 
 
 def parse_conversation_log(text: str) -> list[LogTurn]:
@@ -173,7 +175,7 @@ def parse_conversation_log(text: str) -> list[LogTurn]:
     会話ログ (app の `formatLog`) は 1 エントリを空行で区切る。まとまり (空行で区切られた行の束) を単位に読む:
     プレイヤーのまとまりは 2 行目以降も入力 / 判定のまとまりは帰結文ごと外す / 結末の行の直前のまとまりは
     作者の結末文 (goal_narration) — ただしそのターンの最初のまとまりなら GM の語りなので残す /
-    エピローグの見出しの後は次のプレイヤーの行まで外す。
+    エピローグの見出しの後は次のプレイヤーの行まで外す / 通らなかったターンの行を見たら、そのターンは捨てて数えない。
     ターン番号は「続きから (turn N)」の後の N+1 から数える (印が無ければ 1 から)。
     最初のプレイヤーの行より前 (作者の冒頭文) は捨てる。
     接地の限界: 結末文の無い結末で、そのターンの語りが 2 まとまり以上あると、最後のまとまりを結末文と取り違える。
@@ -209,6 +211,8 @@ def parse_conversation_log(text: str) -> list[LogTurn]:
             r = RESUME.search(first)
             if r:
                 base, count = int(r.group(1)), 0
+            elif FAILED_LINE.search(first) and cur is not None:
+                cur, kept, count = None, [], count - 1
             elif EPILOGUE_LINE.search(first):
                 skipping = True
             elif GOAL_LINE.search(first) and prev_kept and len(kept) >= 2:
