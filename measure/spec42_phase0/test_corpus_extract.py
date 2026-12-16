@@ -136,6 +136,29 @@ class ConversationLog(unittest.TestCase):
         turns = corpus.parse_conversation_log(log)
         self.assertEqual([t.narration for t in turns], ["扉が開いた。", "After."])
 
+    def test_multiline_memoria_text_is_not_narration(self):
+        # アプリは場面の 1 行目にだけ「  │ 」を付ける (formatLog)。2 行目以降と空行の後ろは印が無いので、
+        # パッケージの memoria の本文と一致するまとまりを外す (2026-12-16、ui_and_ruka の T3 で場面が語りに混ざった)。
+        lore = ["昨日の昼下がりの出来事――\n\nういと同棲している僕は、リストラされた。\n朝、ういと家を出る。"]
+        log = "\n".join([
+            "> あなた: 帰る", "", "ゆうじはアパートへ戻った。", "",
+            "✦ 昨日から、るかが居候していた。", "  │ 昨日の昼下がりの出来事――", "",
+            "ういと同棲している僕は、リストラされた。", "朝、ういと家を出る。", "",
+            "るか「おかえり」", "",
+        ])
+        (t,) = corpus.parse_conversation_log(log, lore)
+        self.assertEqual(t.narration, "ゆうじはアパートへ戻った。\n\nるか「おかえり」")
+        # 本文を渡さなければ従来どおり (語りに混ざる)。
+        (t0,) = corpus.parse_conversation_log(log)
+        self.assertIn("リストラされた", t0.narration)
+
+    def test_package_lore_texts(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            write(d / "memoria" / "01.yaml", "tags: [a]\nmode: scene\ntext: |\n  場面の本文\n")
+            write(d / "memoria" / "02.yaml", "- tags: [b]\n  text: 背景の本文\n- tags: [c]\n  text: もう一つ\n")
+            self.assertEqual(sorted(corpus.package_lore_texts(d)), ["もう一つ", "場面の本文\n", "背景の本文"])
+
     def test_without_resume_marker_turns_start_at_one(self):
         turns = corpus.parse_conversation_log("> あなた: a\n\nb\n")
         self.assertEqual([(t.turn, t.narration) for t in turns], [(1, "b")])

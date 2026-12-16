@@ -193,9 +193,27 @@ class Transition:
     next: Claim
 
 
+KANJI_DIGITS = {c: str(i) for i, c in enumerate("〇一二三四五六七八九")}
+KANJI_RUN = re.compile(r"[〇一二三四五六七八九十]+")
+
+
+def kanji_to_digits(s: str) -> str:
+    """漢数字の並びを算用数字にする (「一九」→ 19、「二十」→ 20、「十九」→ 19)。百以上は扱わない。"""
+    def one(m):
+        run = m.group(0)
+        if "十" in run:
+            a, _, b = run.partition("十")
+            if len(a) > 1 or len(b) > 1 or "十" in b:
+                return run
+            return str(int(KANJI_DIGITS.get(a, "1")) * 10 + int(KANJI_DIGITS.get(b, "0")))
+        return "".join(KANJI_DIGITS[c] for c in run)
+    return KANJI_RUN.sub(one, s)
+
+
 def hint(prev_norm: str, next_norm: str) -> str:
-    """分類の手がかり。片方がもう片方を含むなら言い換え (表記揺れ) の候補。判定はしない。"""
-    if prev_norm and next_norm and (prev_norm in next_norm or next_norm in prev_norm):
+    """分類の手がかり。片方がもう片方を含むなら言い換え (表記揺れ) の候補。漢数字は算用数字に揃えて見る。判定はしない。"""
+    p, n = kanji_to_digits(prev_norm), kanji_to_digits(next_norm)
+    if p and n and (p in n or n in p):
         return "包含"
     return ""
 
@@ -232,14 +250,23 @@ def authored_from_attributes(attributes: dict) -> dict[tuple, str]:
     return out
 
 
-def grade_inversions(claims: list[Claim], authored: dict[tuple, str]) -> list[Inversion]:
+def grade_inversions(claims: list[Claim], authored: dict[tuple, str], v: Vocab | None = None) -> list[Inversion]:
+    """即興の値が作者の値と違う主張。値が宣言済みの人物を指すなら id に揃えて比べる (`うい` と `ui`)。"""
+    def person(x: str) -> str | None:
+        r = resolve_subject(x, "person", v) if v else None
+        return r if r and not r.startswith("~") else None
+
     out = []
     for c in claims:
         if c.grade != "improvised" or not c.comparable:
             continue
         a = authored.get(c.key())
-        if a is not None and normalize(a) != c.value_norm:
-            out.append(Inversion(claim=c, authored_value=a))
+        if a is None or normalize(a) == c.value_norm:
+            continue
+        pa = person(a)
+        if pa is not None and pa in (person(c.value), c.value_norm):
+            continue
+        out.append(Inversion(claim=c, authored_value=a))
     return out
 
 

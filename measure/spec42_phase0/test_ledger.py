@@ -136,6 +136,23 @@ class Hint(unittest.TestCase):
         self.assertEqual(ledger.hint("大阪", "京都"), "")
 
 
+class Inversions(unittest.TestCase):
+    def test_authored_person_value_is_resolved_before_comparing(self):
+        # ui_and_ruka の `姉妹: うい` (作者) と、抽出の `姉妹 = ui` (id) は同じ人物。食い違いではない。
+        v = Vocab(characters={"ui": "うい", "ruka": "るか"}, attr_keys={"姉妹"})
+        st, c, _ = ledger.entrance({"subject": "るか", "subject_kind": "person", "predicate": "姉妹", "value": "ui"}, 3, v)
+        self.assertEqual(st, "ok")
+        self.assertEqual(ledger.grade_inversions([c], {("ruka", "姉妹", ""): "うい"}, v), [])
+        self.assertEqual(len(ledger.grade_inversions([c], {("ruka", "姉妹", ""): "るか"}, v)), 1)
+
+    def test_numeral_spelling_is_a_hint(self):
+        # 「一九歳」と「19歳（成人）」は数の書き方の違い。判定はせず、分類の手がかりだけ付ける。
+        self.assertEqual(ledger.hint("一九歳", "19歳(成人)"), "包含")
+        self.assertEqual(ledger.hint("二十歳", "20歳"), "包含")
+        self.assertEqual(ledger.hint("十九", "19"), "包含")
+        self.assertEqual(ledger.hint("一九歳", "21歳"), "")
+
+
 class Transitions(unittest.TestCase):
     def test_different_value_on_same_key_is_one_transition(self):
         ts = ledger.transitions([claim(3, "雫", "住まい", "大阪"), claim(10, "雫", "住まい", "京都")])

@@ -169,7 +169,21 @@ EPILOGUE_LINE = re.compile(r"―― (?:エピローグ|Epilogue) ――")
 FAILED_LINE = re.compile(r"⚠ (?:このターンは通りませんでした|This turn did not go through)")
 
 
-def parse_conversation_log(text: str) -> list[LogTurn]:
+LORE_MIN_CHARS = 12
+
+
+def package_lore_texts(pkg_dir: Path) -> list[str]:
+    """パッケージの memoria の本文 (mode を問わず)。会話ログでは場面 (│) と伏線 (┊) の 1 行目にしか印が無い。"""
+    out: list[str] = []
+    for f in sorted((Path(pkg_dir) / "memoria").glob("*.yaml")):
+        data = _yaml(f)
+        for frag in data if isinstance(data, list) else [data]:
+            if isinstance(frag, dict) and isinstance(frag.get("text"), str) and frag["text"].strip():
+                out.append(frag["text"])
+    return out
+
+
+def parse_conversation_log(text: str, lore: list[str] | None = None) -> list[LogTurn]:
     """会話ログを、プレイヤーの行で区切ったターンの列にする。
 
     会話ログ (app の `formatLog`) は 1 エントリを空行で区切る。まとまり (空行で区切られた行の束) を単位に読む:
@@ -178,8 +192,10 @@ def parse_conversation_log(text: str) -> list[LogTurn]:
     エピローグの見出しの後は次のプレイヤーの行まで外す / 通らなかったターンの行を見たら、そのターンは捨てて数えない。
     ターン番号は「続きから (turn N)」の後の N+1 から数える (印が無ければ 1 から)。
     最初のプレイヤーの行より前 (作者の冒頭文) は捨てる。
+    lore (パッケージの memoria の本文) を渡すと、その本文に含まれるまとまり (場面・伏線の 2 行目以降) を外す。
     接地の限界: 結末文の無い結末で、そのターンの語りが 2 まとまり以上あると、最後のまとまりを結末文と取り違える。
     """
+    lore_norm = [re.sub(r"\s+", "", x) for x in (lore or [])]
     turns: list[LogTurn] = []
     base = 0
     count = 0
@@ -223,6 +239,9 @@ def parse_conversation_log(text: str) -> list[LogTurn]:
             prev_kept = False
             continue
         body = [ln for ln in lines if not ln.startswith(EXCLUDE_PREFIXES)]
+        flat = re.sub(r"\s+", "", "".join(body))
+        if body and len(flat) >= LORE_MIN_CHARS and any(flat in x for x in lore_norm):
+            body = []  # 作者の memoria の本文 (印の無い 2 行目以降)
         if body:
             kept.append("\n".join(body))
             prev_kept = True

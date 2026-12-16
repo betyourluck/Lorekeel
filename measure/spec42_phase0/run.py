@@ -103,10 +103,10 @@ def run_turns(ex, items, vocab, source, workers):
 
 
 def ledger_outputs(d: Path, tag: str, package: str, claims, texts: dict[int, str], attributes: dict,
-                   quarantined, rejected, failed, seed: int):
+                   quarantined, rejected, failed, seed: int, vocab=None):
     """1 プレイ分の台帳を照合して、分類用の表を書く。"""
     trans = ledger.transitions(claims)
-    inv = ledger.grade_inversions(claims, ledger.authored_from_attributes(attributes))
+    inv = ledger.grade_inversions(claims, ledger.authored_from_attributes(attributes), vocab)
     t_rows = [{
         "play": tag, "package": Path(package).name, "subject": t.next.subject, "predicate": t.next.predicate,
         "qualifier": t.next.qualifier, "prev_turn": t.prev.turn, "prev_value": t.prev.value,
@@ -117,6 +117,7 @@ def ledger_outputs(d: Path, tag: str, package: str, claims, texts: dict[int, str
     i_rows = [{
         "play": tag, "package": Path(package).name, "subject": i.claim.subject, "predicate": i.claim.predicate,
         "turn": i.claim.turn, "value": i.claim.value, "authored_value": i.authored_value,
+        "hint": ledger.hint(ledger.normalize(i.authored_value), i.claim.value_norm),
         "text": snip(texts.get(i.claim.turn, "")), "label": "", "note": "",
     } for i in inv]
     by_turn: dict[int, list] = {}
@@ -134,7 +135,7 @@ def ledger_outputs(d: Path, tag: str, package: str, claims, texts: dict[int, str
               ["play", "package", "subject", "predicate", "qualifier", "prev_turn", "prev_value", "next_turn",
                "next_value", "next_change", "prev_text", "next_text", "hint", "label", "note"], t_rows)
     write_csv(d / f"{tag}.inversions.csv", ["play", "package", "subject", "predicate", "turn", "value",
-                                            "authored_value", "text", "label", "note"], i_rows)
+                                            "authored_value", "hint", "text", "label", "note"], i_rows)
     write_csv(d / f"{tag}.leak_sample.csv", ["play", "turn", "text", "extracted", "extracted_count", "missed", "note"], l_rows)
     reasons: dict[str, int] = {}
     for x in quarantined:
@@ -196,7 +197,7 @@ def cmd_summary(args):
         texts = {t.turn: g for t in hist if not corpus.is_fallback(g := corpus.gm_part(t.summary))}
         print(f"{p.play_id} {Path(p.package).name}: {len(hist)} ターン、うち GM の要約 {len(texts)} (セーブ {p.path.name})")
         ok, q, rej, failed = run_turns(ex, sorted(texts.items()), vocab, "summary", args.workers)
-        info = ledger_outputs(d, p.play_id, p.package, ok, texts, p.attributes, q, rej, failed, seed=args.seed)
+        info = ledger_outputs(d, p.play_id, p.package, ok, texts, p.attributes, q, rej, failed, seed=args.seed, vocab=vocab)
         info["save"] = p.path.name
         info["history_turns"] = len(hist)
         info["fallback"] = len(hist) - len(texts)
@@ -251,7 +252,8 @@ def cmd_pairs(args):
 def cmd_log(args):
     ex = make_extractor(args)
     text = Path(args.log).read_text(encoding="utf-8")
-    turns = corpus.parse_conversation_log(text)
+    # memoria の本文 (場面・伏線の 2 行目以降は印が無い) を語りから外す。
+    turns = corpus.parse_conversation_log(text, corpus.package_lore_texts(Path(args.package)))
     if not turns:
         sys.exit("error: プレイヤーの行が 1 つも無い (会話ログの形か確かめる)")
     # 会話ログに attributes は無い。作者がパッケージに宣言した値 (初期値) を作者の行として使う。
@@ -263,7 +265,7 @@ def cmd_log(args):
     ok, q, rej, failed = run_turns(ex, [(t.turn, t.narration) for t in turns], vocab, "log", args.workers)
     texts = {t.turn: t.narration for t in turns}
     meta = meta_base(args, ex, "log")
-    meta["plays"] = [ledger_outputs(d, tag, args.package, ok, texts, attributes, q, rej, failed, seed=args.seed)]
+    meta["plays"] = [ledger_outputs(d, tag, args.package, ok, texts, attributes, q, rej, failed, seed=args.seed, vocab=vocab)]
     meta["note"] = "等級の逆転の作者の値はパッケージの attributes の初期値 (プレイ中の set_attribute は見えない)"
     finish(d, meta, ex)
 
