@@ -2386,11 +2386,22 @@ ${body}`, t("rename.ok"), true);
           case "authored":
             lines.push(e.text);
             break;
-          case "beat":
-            if (e.narration.trim()) lines.push(`✦ ${e.narration}`);
-            for (const s of e.scenes ?? []) lines.push(`  │ ${s}`);
-            for (const r of e.recalled) lines.push(`  ┊ ${r}`);
+          case "beat": {
+            // 全行に印を付ける (2026-12-16、ui_and_ruka の実物のログ)。1 行目だけに印を付けていたので、
+            // 複数行の場面の 2 行目以降と空行の後ろが印の無い地の文として書き出され、保存したログを読む人にも
+            // 測定の道具 (measure/spec42_phase0/corpus.py) にも作者の場面が GM の語りと見分けられなかった。
+            // 本文中の空行も印つきの行にする = 1 エントリが空行で切れず 1 まとまりのまま。
+            const marked = (mark: string, text: string) =>
+              text.split("\n").forEach((l) => lines.push(`${mark} ${l}`.trimEnd()));
+            if (e.narration.trim()) {
+              const [first, ...rest] = e.narration.split("\n");
+              lines.push(`✦ ${first}`);
+              rest.filter((l) => l.trim()).forEach((l) => lines.push(`  ${l}`.trimEnd()));
+            }
+            for (const s of e.scenes ?? []) marked("  │", s);
+            for (const r of e.recalled) marked("  ┊", r);
             break;
+          }
           case "rolls":
             for (const r of e.rolls)
               lines.push(

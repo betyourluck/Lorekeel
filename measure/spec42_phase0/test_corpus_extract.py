@@ -152,6 +152,17 @@ class ConversationLog(unittest.TestCase):
         (t0,) = corpus.parse_conversation_log(log)
         self.assertIn("リストラされた", t0.narration)
 
+    def test_marked_multiline_scene_from_new_app_is_excluded_without_lore(self):
+        # 2026-12-16 以降のアプリは場面と伏線の全行に印を付ける (formatLog)。本文が無くても語りに混ざらない。
+        log = "\n".join([
+            "> あなた: 帰る", "", "ゆうじはアパートへ戻った。", "",
+            "✦ 昨日から、るかが居候していた。", "  そしてるかは秘密を知った。",
+            "  │ 昨日の昼下がりの出来事――", "  │", "  │ ういと同棲している僕は、リストラされた。", "",
+            "るか「おかえり」", "",
+        ])
+        (t,) = corpus.parse_conversation_log(log)
+        self.assertEqual(t.narration, "ゆうじはアパートへ戻った。\n\nるか「おかえり」")
+
     def test_package_lore_texts(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
