@@ -2904,18 +2904,39 @@ ${body}`, t("rename.ok"), true);
       const trimmed = action.trim();
       if (!trimmed || this.loading || !this.started) return;
       this.log.push({ kind: "player", text: trimmed });
+      // 配列から取り直す = reactive な proxy (素のオブジェクトに印を書いても描画は追わない)。
+      const playerEntry = this.log[this.log.length - 1];
       this.loading = true;
       this.error = null;
       try {
-        const turn = await transport.request<TurnView>("play_turn", { action: trimmed });
+        let turn: TurnView;
+        try {
+          turn = await transport.request<TurnView>("play_turn", { action: trimmed });
+        } catch (e) {
+          // ターンそのものが通らなかった (API エラー等)。帯だけでなく会話ログにも残す。
+          this.error = String(e);
+          this.logTurnFailure(e, playerEntry);
+          return;
+        }
         await this.ingestTurn(turn);
       } catch (e) {
+        // 受け取った後の描画側の失敗 — ターンは通っているので印は付けない。
         this.error = String(e);
       } finally {
         this.loading = false;
         this.compacting = false; // 圧縮インジケータはターン完了で必ず解除
         this.writingEpilogue = false; // エピローグも同様
       }
+    },
+
+    // 通らなかったターンを会話ログに残す (2026-12-16 の実物のログで 40 入力中 5 回が、プレイヤーの行の
+    // 直後に次のプレイヤーの行が続くだけで原因を追えなかった)。プレイヤーの行には印を付け、打ち直した
+    // 同じ文と見分けられるようにする。エラー文の改行は畳む — 保存の `── … ──` が 1 行・1 まとまりで
+    // ないと、空行の後ろが測定の道具 (measure/spec42_phase0/corpus.py) で GM の語りに化ける。
+    logTurnFailure(e: unknown, playerEntry?: LogEntry) {
+      if (playerEntry?.kind === "player") playerEntry.failed = true;
+      const error = String(e).replace(/\s*\n\s*/g, " ").trim();
+      this.log.push({ kind: "system", text: t("log.turnFailed", { error }) });
     },
 
     // --- 多人数プレイ (spec 23 Phase C) ---

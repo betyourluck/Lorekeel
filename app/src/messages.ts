@@ -625,6 +625,10 @@ export const messages = {
     },
     log: {
       you: "あなた",
+      // 例外で通らなかったターン (API エラー等)。「状態は変化していません」とは言わない —
+      // campaign の前進の失敗は適用の後に起こりうる (commands/play.rs の advance_campaign_injected)。
+      notSent: "通らなかった",
+      turnFailed: "⚠ このターンは通りませんでした: {error}",
       success: "成功",
       fail: "失敗",
       checkLabel: "{entity} の{stat}判定",
@@ -1707,6 +1711,8 @@ export const messages = {
     },
     log: {
       you: "You",
+      notSent: "did not go through",
+      turnFailed: "⚠ This turn did not go through: {error}",
       success: "Success",
       fail: "Fail",
       checkLabel: "{entity}'s {stat} check",

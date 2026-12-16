@@ -121,8 +121,15 @@ function statRollFinal(sr: StatRollView): number {
 
       <!-- プレイヤーの行動 -->
       <div v-else-if="entry.kind === 'player'" class="flex justify-end">
-        <div class="max-w-[80%] rounded-lg bg-ash/60 px-4 py-2 text-parchment/90">
+        <div
+          class="max-w-[80%] rounded-lg bg-ash/60 px-4 py-2 text-parchment/90"
+          :class="{ 'opacity-60': entry.failed }"
+        >
           <span class="text-ember/70 text-xs mr-2">{{ t("log.you") }}</span>{{ entry.text }}
+          <!-- 通らなかったターン (直後に ⚠ の行)。打ち直した同じ文と見分けるための印。 -->
+          <span v-if="entry.failed" class="ml-2 text-xs text-glow/80" data-testid="player-failed">
+            ⚠ {{ t("log.notSent") }}
+          </span>
         </div>
       </div>
 

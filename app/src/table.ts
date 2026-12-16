@@ -245,7 +245,16 @@ export async function hostCloseWindow(): Promise<void> {
   store.loading = true;
   store.error = null;
   try {
-    const turn = await invoke<TurnView>("play_party_turn");
+    let turn: TurnView;
+    try {
+      turn = await invoke<TurnView>("play_party_turn");
+    } catch (e) {
+      // 単騎と同じく会話ログにも残す。提出物は backend の入力窓に残る (締め直せる) ので、
+      // プレイヤーの行には印を付けない。
+      store.error = String(e);
+      store.logTurnFailure(e);
+      return;
+    }
     store.log.push({ kind: "system", text: t("table.turnClosed") });
     await store.ingestTurn(turn);
     if (turn.accepted) {

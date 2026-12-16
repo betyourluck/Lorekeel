@@ -448,7 +448,8 @@ export interface SegmentEntry {
 // 会話ログの 1 エントリ (frontend ローカルの描画モデル)。
 export type LogEntry =
   | { kind: "opening"; text: string }
-  | { kind: "player"; text: string }
+  // failed: このターンが例外 (API エラー等) で通らず、世界が進まなかった。直後に ⚠ の system 行が続く。
+  | { kind: "player"; text: string; failed?: boolean }
   // segments があれば段ごとに描く (台詞は吹き出し、spec 35)。再開の「前回までの語り」や
   // エピローグは平らな text だけ。
   | { kind: "narration"; text: string; segments?: SegmentEntry[] }
