@@ -211,10 +211,18 @@ def kanji_to_digits(s: str) -> str:
 
 
 def hint(prev_norm: str, next_norm: str) -> str:
-    """分類の手がかり。片方がもう片方を含むなら言い換え (表記揺れ) の候補。漢数字は算用数字に揃えて見る。判定はしない。"""
+    """分類の手がかり。片方がもう片方を含むなら「包含」、間が抜けただけなら「省略」= 言い換え (表記揺れ) の候補。
+    漢数字は算用数字に揃えて見る。判定はしない。"""
     p, n = kanji_to_digits(prev_norm), kanji_to_digits(next_norm)
     if p and n and (p in n or n in p):
         return "包含"
+    # 間の修飾が落ちただけ (「編み込まれた黄金の髪」→「編み込まれた髪」)。短いほうの字が長いほうに順に全部
+    # 現れ、先頭と末尾の字が一致する。短すぎる値は何にでも当たるので 4 字以上。
+    short, long_ = sorted((p, n), key=len)
+    if len(short) >= 4 and short[0] == long_[0] and short[-1] == long_[-1]:
+        it = iter(long_)
+        if all(ch in it for ch in short):
+            return "省略"
     return ""
 
 

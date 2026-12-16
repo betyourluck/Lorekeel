@@ -135,6 +135,13 @@ class Hint(unittest.TestCase):
         self.assertEqual(ledger.hint("碧眼", "透き通った碧眼"), "包含")
         self.assertEqual(ledger.hint("大阪", "京都"), "")
 
+    def test_dropped_modifier_in_the_middle_is_a_hint(self):
+        # 「編み込まれた黄金の髪」→「編み込まれた髪」: 間の修飾が落ちただけ (2026-12-16、oauth_of_chalk_2)。
+        # 短いほうの字が長いほうに順に全部現れるなら「省略」の印。
+        self.assertEqual(ledger.hint("編み込まれた黄金の髪", "編み込まれた髪"), "省略")
+        self.assertEqual(ledger.hint("アラン様", "アランさん"), "")
+        self.assertEqual(ledger.hint("公爵様", "レオン様"), "")
+
 
 class Inversions(unittest.TestCase):
     def test_authored_person_value_is_resolved_before_comparing(self):
