@@ -1,6 +1,7 @@
 //! Tauri の command を領域ごとに置く層 (frontend からの入口)。正本の操作はここから harness / gm_core へ渡す。
 
 pub(crate) mod build;
+pub(crate) mod claims;
 pub(crate) mod config;
 pub(crate) mod dice;
 pub(crate) mod editor;

@@ -78,6 +78,9 @@ pub(crate) struct GameSession {
     pub(crate) summarizer: Option<LlmClient>,
     /// 既成事実 (spec 20)。正本の外の覚え書き。セーブ対象、campaign 遷移でも持ち越す。
     pub(crate) facts: Vec<harness::FactEntry>,
+    /// 即興の設定の台帳 (spec 42)。開発者モードの受理ターンで抽出して増える。セーブ対象、
+    /// campaign 遷移でも持ち越す (既成事実と同じ)。
+    pub(crate) claims: harness::claims::ClaimLedger,
     /// 卓の参加者 (spec 23 Phase B)。空 = 単騎 (従来どおり)。**セッション中は不変・
     /// セーブ非対象** (卓は揮発 — 再開時はホストが join フローで張り直す。契約 participants)。
     pub(crate) participants: Vec<Participant>,

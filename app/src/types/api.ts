@@ -239,6 +239,84 @@ export interface GameView {
 }
 
 /** 既成事実の 1 行 (spec 20)。並びは backend がスコア降順で返す (LLM 注入と同じ見え方)。 */
+/** spec 42: 値ごとの回数 (呼び方の揺れ・呼び方の表)。 */
+export interface ValueCountView {
+  value: string;
+  count: number;
+  first_turn: number;
+  last_turn: number;
+}
+
+/** spec 42: 呼び方の揺れ (話し手 × 相手に、それまで出ていない値が出た)。名前は表示名。 */
+export interface CallingDriftView {
+  speaker: string;
+  target: string;
+  value: string;
+  prior: ValueCountView[];
+}
+
+/** spec 42: 矛盾の候補。`folded` は表示の既定で畳む (外見の言い換え)。 */
+export interface ClaimCandidateView {
+  subject: string;
+  predicate: string;
+  qualifier: string;
+  prev_value: string;
+  prev_turn: number;
+  value: string;
+  reappeared: boolean;
+  /** 印 (包含 / 省略 / 語順)。判定には使わない。 */
+  hint: string | null;
+  folded: boolean;
+}
+
+/** spec 42: 作者の設定 (attributes) との食い違い。 */
+export interface AuthoredMismatchView {
+  subject: string;
+  predicate: string;
+  authored_value: string;
+  value: string;
+  hint: string | null;
+}
+
+/** spec 42: 台帳の件数 (「緑を単独で出さない」ために必ず並べる)。 */
+export interface ClaimTotalsView {
+  valid_rows: number;
+  extracted_turns: number;
+  failed_turns: number;
+  quarantined: number;
+  quarantine_alert_turn: number | null;
+}
+
+/** spec 42 Phase A: 受理ターン 1 回の台帳の結果 (開発者モードのときだけ)。 */
+export interface ClaimsTurnView {
+  failed: string | null;
+  accepted: number;
+  quarantined: number;
+  rejected: number;
+  alert: boolean;
+  calling: CallingDriftView[];
+  candidates: ClaimCandidateView[];
+  authored: AuthoredMismatchView[];
+  totals: ClaimTotalsView;
+}
+
+export interface ClaimRowView {
+  id: number;
+  turn: number;
+  subject: string;
+  predicate: string;
+  qualifier: string;
+  value: string;
+  change: boolean;
+}
+
+/** spec 42: 台帳タブの全量 (claims_view / claims_retract の戻り)。行は新しい順。 */
+export interface ClaimsLedgerView {
+  totals: ClaimTotalsView;
+  calling: { speaker: string; target: string; values: ValueCountView[] }[];
+  rows: ClaimRowView[];
+}
+
 export interface FactView {
   id: number;
   /** "gm" | "user" (バッジ)。 */
@@ -430,6 +508,8 @@ export interface TurnView {
   /** 語りの事後検査 (spec 32 Phase A)。**開発者モードかつ Jev の鍵が在るときだけ**非 null。
    *  Phase A は観測だけ — 却下も GM への還流もしない。 */
   consistency: ConsistencyView | null;
+  /** 即興の設定の台帳 (spec 42 Phase A)。**開発者モードのときだけ**非 null。観測だけ。 */
+  claims?: ClaimsTurnView | null;
   /** 既成事実 (spec 20): 全量スナップショット。**GM は書かない**のでターン処理では常に null
    *  (変えるのはユーザー編集コマンドだけ)。 */
   facts: FactView[] | null;

@@ -543,6 +543,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // prompt へ注入し、autosave にそのまま書き戻す。
     let facts_list: Vec<harness::FactEntry> =
         resume_save.as_ref().map(|s| s.facts.clone()).unwrap_or_default();
+    // 即興の設定の台帳 (spec 42)。抽出は GUI の開発者モードだけ — CLI は増やさず、セーブにそのまま
+    // 書き戻す (GUI のセーブを CLI で続けても台帳を失わない)。
+    let claims_ledger: harness::claims::ClaimLedger =
+        resume_save.as_ref().map(|s| s.claims.clone()).unwrap_or_default();
 
     // --- 開幕描写 ---
     println!("=== {} ===", scenario.title);
@@ -628,6 +632,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 // CLI は終幕のターンで break するので、終幕後のセーブ自体を書かない
                 // (エピローグの保存は GUI だけ。2026-09-19)。
                 epilogue: None,
+                claims: claims_ledger.clone(),
             };
             if let Err(e) = harness::save_session(&save_path, &save) {
                 // 救済機構がセッション本体を殺さない: 警告して続行。

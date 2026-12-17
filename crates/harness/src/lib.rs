@@ -9,6 +9,7 @@
 
 mod asset;
 mod campaign;
+pub mod claims;
 pub mod consistency;
 pub mod docs;
 pub mod edit_assist;
@@ -781,6 +782,7 @@ locations:
     fn old_save_without_recent_narrations_seeds_from_last_narration() {
         let sc = scenario();
         let save = SessionSave {
+            claims: Default::default(),
             version: SAVE_VERSION,
             content: SavedContent::Package { path: "packages/escape".into() },
             package_version: String::new(),
@@ -1414,6 +1416,7 @@ locations:
         let _ = state.rng.roll(20); // rng カーソルを進める (出目まで再現の証拠)
 
         let save = SessionSave {
+            claims: Default::default(),
             version: SAVE_VERSION,
             content: SavedContent::Package { path: "packages/escape".into() },
             package_version: "0.1.0".into(),
@@ -1478,6 +1481,7 @@ locations:
     fn old_save_without_synopsis_field_deserializes() {
         let sc = scenario();
         let save = SessionSave {
+            claims: Default::default(),
             version: SAVE_VERSION,
             content: SavedContent::Package { path: "packages/escape".into() },
             package_version: String::new(),
@@ -1511,6 +1515,7 @@ locations:
     fn epilogue_survives_save_and_old_save_reads_none() {
         let sc = scenario();
         let save = SessionSave {
+            claims: Default::default(),
             version: SAVE_VERSION,
             content: SavedContent::Package { path: "packages/escape".into() },
             package_version: String::new(),

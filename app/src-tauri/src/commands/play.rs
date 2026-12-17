@@ -401,26 +401,56 @@ pub(crate) async fn do_play_turn(
             let (goal_id, goal_title, goal_narration) = goal_view(&sess.state, &sess.scenario);
             // spec 32 Phase A: 語りを事後に検査する。**観測だけ** — 却下もしないし GM へ
             // 還流もしない。移動の軸は一方向なので、ここで「op が移動したか」を渡す。
-            let consistency = match consistency_before {
-                Some((loc_before, mut snap)) => {
-                    let moved_by_op = sess.state.location != loc_before;
-                    // 移動したターンは到着地の顔ぶれも「居てよい人」に足す — 出発地だけだと
-                    // 移動先で迎えた人の台詞が不在発話として鳴る (2026-09-23 ユーザー報告)。
-                    if moved_by_op {
-                        harness::widen_present_for_move(&mut snap, &sess.state, &sess.scenario);
-                    }
-                    run_consistency_check(
-                        app,
-                        &sess.session_id,
-                        snap,
-                        &narration,
-                        moved_by_op,
-                        u64::from(sess.state.turn),
-                        action.trim(),
-                    )
-                    .await
+            let consistency_input = consistency_before.map(|(loc_before, mut snap)| {
+                let moved_by_op = sess.state.location != loc_before;
+                // 移動したターンは到着地の顔ぶれも「居てよい人」に足す — 出発地だけだと
+                // 移動先で迎えた人の台詞が不在発話として鳴る (2026-09-23 ユーザー報告)。
+                if moved_by_op {
+                    harness::widen_present_for_move(&mut snap, &sess.state, &sess.scenario);
                 }
-                None => None,
+                (snap, moved_by_op)
+            });
+            // spec 42 Phase A: 即興の設定を抜き出す (開発者モードだけ)。入力は GM が書いた語り
+            // (`gm_narration` = plain_for_gm) だけ — ビート・判定の結末・想起された場面は渡さない。
+            // **Jev と並行に呼んで両方を待つ** (Q8)。失敗はターンを止めず未抽出に数える。
+            let claims_job = harness::prompt::dev_mode_enabled().then(|| {
+                let vocab = harness::claims::ClaimVocab::from_scenario(&sess.scenario, &sess.state);
+                (vocab, super::claims::extract_client(app, sess))
+            });
+            let turn_no = sess.state.turn;
+            let consistency_fut = async {
+                match consistency_input {
+                    Some((snap, moved_by_op)) => {
+                        run_consistency_check(
+                            app,
+                            &sess.session_id,
+                            snap,
+                            &narration,
+                            moved_by_op,
+                            u64::from(turn_no),
+                            action.trim(),
+                        )
+                        .await
+                    }
+                    None => None,
+                }
+            };
+            let claims_fut = async {
+                match &claims_job {
+                    Some((vocab, Ok(client))) => Some((
+                        client.config().model.clone(),
+                        harness::claims::extract_turn(client, &gm_narration, vocab, turn_no).await,
+                    )),
+                    Some((_, Err(e))) => Some((String::new(), Err(e.clone()))),
+                    None => None,
+                }
+            };
+            let (consistency, extracted) = tokio::join!(consistency_fut, claims_fut);
+            let claims = match (claims_job, extracted) {
+                (Some((vocab, _)), Some((model, result))) => {
+                    Some(super::claims::record_claims(app, sess, &vocab, &model, result))
+                }
+                _ => None,
             };
             TurnView {
                 accepted: true,
@@ -475,6 +505,7 @@ pub(crate) async fn do_play_turn(
                 // spec 18 Phase C: attempt_contest で対決が開いたらパネル素材を載せる。
                 contest: contest_view(&sess.state, &sess.scenario),
                 consistency,
+                claims,
             }
         }
         // 却下ターンは検査しない — `Rejected` は narration を持たず (物語は進んでいない)、
@@ -514,6 +545,7 @@ pub(crate) async fn do_play_turn(
             decision: decision_view(&sess.state, &sess.scenario),
             contest: contest_view(&sess.state, &sess.scenario),
             consistency: None,
+            claims: None,
         },
     };
 

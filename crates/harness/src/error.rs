@@ -46,4 +46,9 @@ pub enum HarnessError {
     /// ない (Gemini 明示キャッシュで確立した「最適化と正しさの分離」と同じ規律)。
     #[error("一貫性検査の失敗: {0}")]
     Consistency(String),
+
+    /// 即興の設定の抽出の失敗 (spec 42 — タイムアウト・API エラー)。**非致命**: 呼び出し側は
+    /// ターンを落とさず、そのターンを未抽出として数える (Consistency と同じ規律)。
+    #[error("設定の抽出の失敗: {0}")]
+    Extract(String),
 }

@@ -254,6 +254,8 @@ pub fn run() {
             commands::game::facts_add,
             commands::game::facts_edit,
             commands::game::facts_delete,
+            commands::claims::claims_view,
+            commands::claims::claims_retract,
             commands::party::set_participants,
             commands::party::submit_turn_input,
             commands::party::turn_input_status,

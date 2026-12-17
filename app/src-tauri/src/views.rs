@@ -413,6 +413,8 @@ pub(crate) struct TurnView {
     /// 語りの事後検査 (spec 32 Phase A)。**開発者モードかつ Jev の鍵が在るときだけ** Some。
     /// Phase A は観測だけ — 却下もしないし GM へ還流もしない。
     pub(crate) consistency: Option<ConsistencyView>,
+    /// 即興の設定の台帳 (spec 42 Phase A)。**開発者モードのときだけ** Some。観測だけ。
+    pub(crate) claims: Option<crate::commands::claims::ClaimsTurnView>,
 }
 
 /// 語りの一貫性検査の結果 (spec 32 Phase A)。

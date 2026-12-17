@@ -9,6 +9,7 @@ import type { EditorVocabulary } from "../editorCompletion";
 import { fileToWebp } from "../imageConvert";
 import * as tts from "../tts";
 import { foldMobLines } from "../segments";
+import { claimsLine } from "./claimsLine";
 import {
   currentSlot,
   imageStamp,
@@ -47,7 +48,7 @@ import type {
   SlotView,
   MapView,
   FactView,
-  FactsOpView, EditAssistView, BuildPlanItem, BuildPlanView, BuildView, BuildApplyView, BudgetReached } from "../types/api";
+  FactsOpView, ClaimsLedgerView, EditAssistView, BuildPlanItem, BuildPlanView, BuildView, BuildApplyView, BudgetReached } from "../types/api";
 
 // d100 ロールアンダーの成功度 (spec 16) の表示ラベル。内部 id は英語 (ログ検索・セーブ安定)、
 // 表示はこの言語表で差し替え可能。未知 id は素通し (前方互換)。
@@ -697,6 +698,9 @@ interface GameState {
   recentLog: LogLineView[];
   // 既成事実 (spec 20)。backend がスコア降順で返す全量スナップショット (既成事実タブに表示)。
   facts: FactView[];
+  // spec 42: 台帳が動いた回数 (受理ターンに claims が載るたび +1)。台帳タブはこれを見て取り直す
+  // (store からは IPC を投げない = 開いていないタブのために毎ターン呼ばない)。
+  claimsSeq: number;
   // 既成事実のユーザー権限 (spec 20): open=ユーザーが宣言できる / locked=非表示 (既定)。
   factsPolicy: string;
   // --- 画像生成 / 挿絵 (spec 24) — 提示層だけの状態。セーブには入らない (揮発)。 ---
@@ -868,6 +872,7 @@ export const useGameStore = defineStore("game", {
       synopsis: [],
       recentLog: [],
       facts: [],
+      claimsSeq: 0,
       // 既定は locked = 宣言のない盤面では既成事実タブを出さない (GM 専用の内部記憶)。
       factsPolicy: "locked",
       ttsFeature: tts.loadFeature(),
@@ -2522,6 +2527,26 @@ ${body}`, t("rename.ok"), true);
         this.logToast = String(e);
       }
     },
+    // spec 42: 台帳タブの全量。失敗はトーストで見せ、null を返す (タブは前の表示のまま)。
+    async claimsLoad(): Promise<ClaimsLedgerView | null> {
+      try {
+        return await transport.request<ClaimsLedgerView>("claims_view");
+      } catch (e) {
+        this.logToast = String(e);
+        return null;
+      }
+    },
+
+    // spec 42: 台帳の行を取り下げる (墓標。backend が即時 autosave する)。
+    async claimsRetract(id: number): Promise<ClaimsLedgerView | null> {
+      try {
+        return await transport.request<ClaimsLedgerView>("claims_retract", { id });
+      } catch (e) {
+        this.logToast = String(e);
+        return null;
+      }
+    },
+
     async factsDelete(id: number) {
       try {
         const res = await transport.request<FactsOpView>("facts_delete", { id });
@@ -2533,6 +2558,8 @@ ${body}`, t("rename.ok"), true);
 
     // new_game / resume_game 共通の view 反映。resume なら再開マーカーと前回までの語りをログに出す。
     async applyGameView(view: GameView, path: string) {
+      // spec 42: 盤面が替わった (新しいゲーム・再開・ロード) = 台帳も替わる。開いている台帳タブに取り直させる。
+      this.claimsSeq += 1;
       // アセット ID はパッケージ内でのみ一意 — 盤面が替わるここでキャッシュを捨て、
       // この view の分を先に解決しておく (以後の assetUrl は同期で引ける)。
       assetUrlCache.clear();
@@ -3087,6 +3114,12 @@ ${body}`, t("rename.ok"), true);
               (f) => `${f.axis} ${f.score.toFixed(2)}${f.advisory ? "(参考)" : ""}`,
             );
             pushLog({ kind: "system", text: `⚠ 一貫性検査: ${parts.join(" / ")}` });
+          }
+          // spec 42 Phase A: 即興の設定の台帳 (開発者モードだけ)。見るべきことがあるときだけ 1 行。
+          if (turn.claims) {
+            this.claimsSeq += 1;
+            const line = claimsLine(turn.claims);
+            if (line) pushLog({ kind: "system", text: line });
           }
           // goal 到達: 単発/終端なら goal_reached、campaign 継続なら transition で signal。
           if (turn.goal_reached || turn.transition) {

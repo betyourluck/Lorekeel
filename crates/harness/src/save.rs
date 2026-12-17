@@ -93,6 +93,10 @@ pub struct SessionSave {
     /// GM には還流しない (chronicle に積まない = 終幕の後に次のターンは無い)。
     #[serde(default)]
     pub epilogue: Option<String>,
+    /// 即興の設定の台帳 (spec 42)。開発者モードで抽出したときだけ行が増える。既成事実と同じく
+    /// 正本の外で、GM には還流しない (Phase A)。旧セーブは空。
+    #[serde(default)]
+    pub claims: crate::claims::ClaimLedger,
 }
 
 impl SessionSave {

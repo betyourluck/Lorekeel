@@ -6,6 +6,7 @@ import { t } from "../i18n";
 import Icon from "./Icon.vue";
 import MapPanel from "./MapPanel.vue";
 import FactsPanel from "./FactsPanel.vue";
+import ClaimsPanel from "./ClaimsPanel.vue";
 
 const game = useGameStore();
 
@@ -16,7 +17,8 @@ const game = useGameStore();
 // 切り替える必要があり煩わしい」)。2026-07-02 に全体スクロールを避けて 2 枚に割ったが、見たい情報が
 // 両方にまたがっていた。スクロールの問題は、目標をページ送りに・フラグを畳めるように・この場にいるを
 // 下に固定、で 1 枚の中で解く。
-const TABS = ["progress", "map", "synopsis", "facts", "files"] as const;
+// claims=即興の設定の台帳 (spec 42、開発者モードだけ)。
+const TABS = ["progress", "map", "synopsis", "facts", "claims", "files"] as const;
 type Tab = (typeof TABS)[number];
 const activeTab = ref<Tab>("progress");
 
@@ -66,6 +68,12 @@ function toggleFlags() {
 const factsVisible = computed(() => game.factsPolicy !== "locked");
 watch(factsVisible, (v) => {
   if (!v && activeTab.value === "facts") activeTab.value = "progress";
+});
+
+// 台帳 (spec 42 Phase A) は開発者モードの観測なので、開発者モードのときだけ出す。
+const claimsVisible = computed(() => game.devMode);
+watch(claimsVisible, (v) => {
+  if (!v && activeTab.value === "claims") activeTab.value = "progress";
 });
 
 // 編集モード (spec 28): ファイルタブは編集モード中だけ。ON で自動的に開き、OFF で
@@ -351,7 +359,10 @@ function onKeydown(e: KeyboardEvent) {
   // locked 盤面では既成事実タブは、編集モード外ではファイルタブは、存在しない扱い
   // (巡回にも直接選択にも出さない)。
   const tabs = TABS.filter(
-    (x) => (x !== "facts" || factsVisible.value) && (x !== "files" || filesVisible.value),
+    (x) =>
+      (x !== "facts" || factsVisible.value) &&
+      (x !== "claims" || claimsVisible.value) &&
+      (x !== "files" || filesVisible.value),
   );
   if (e.key === "Tab") {
     // Ctrl+Tab: タブ巡回 (Shift 併用で逆順)。
@@ -359,7 +370,7 @@ function onKeydown(e: KeyboardEvent) {
     const i = tabs.indexOf(activeTab.value);
     const step = e.shiftKey ? tabs.length - 1 : 1;
     activeTab.value = tabs[(i + step) % tabs.length];
-  } else if (["1", "2", "3", "4", "5"].includes(e.key)) {
+  } else if (["1", "2", "3", "4", "5", "6"].includes(e.key)) {
     // Ctrl+1..: 直接選択 (巡回は遠いので直接選択が主導線)。
     e.preventDefault();
     const target = tabs[Number(e.key) - 1];
@@ -441,6 +452,22 @@ function onIconDragStart(c: { iconId?: string | null }, e: DragEvent) {
       >
         <Icon name="pencil" :size="12" />
         <span class="text-[9px] tracking-widest" style="writing-mode: vertical-rl">{{ t("state.tabFacts") }}</span>
+      </button>
+      <!-- 台帳 (spec 42 Phase A): 開発者モードのときだけ。即興の設定の観測。 -->
+      <button
+        v-if="claimsVisible"
+        class="flex flex-col items-center gap-1 py-2 border-l-2 transition-opacity focus:outline-none"
+        :class="
+          activeTab === 'claims'
+            ? 'border-ember text-glow'
+            : 'border-transparent text-parchment opacity-40 hover:opacity-90'
+        "
+        :title="t('state.tabClaimsTitle')"
+        data-test="tab-claims"
+        @click="activeTab = 'claims'"
+      >
+        <Icon name="book" :size="12" />
+        <span class="text-[9px] tracking-widest" style="writing-mode: vertical-rl">{{ t("state.tabClaims") }}</span>
       </button>
       <!-- ファイル (spec 28): 編集モード中のみ。パッケージ内の YAML 一覧。 -->
       <button
@@ -877,6 +904,9 @@ function onIconDragStart(c: { iconId?: string | null }, e: DragEvent) {
         </template>
 
         <!-- 5枚め「既成事実」(spec 20): 既成事実 (GM とユーザーの覚え書き)。 -->
+        <template v-else-if="activeTab === 'claims'">
+          <ClaimsPanel />
+        </template>
         <template v-else-if="activeTab === 'facts'">
           <FactsPanel />
         </template>

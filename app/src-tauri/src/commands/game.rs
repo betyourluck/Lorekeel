@@ -170,6 +170,7 @@ pub(crate) async fn new_game(
         epilogue: None,
         summarizer,
         facts: Vec::new(),
+        claims: Default::default(),
         participants: Vec::new(),
         host_peer: None,
         pending_inputs: std::collections::BTreeMap::new(),
@@ -340,6 +341,7 @@ pub(crate) async fn restore_session(
         synopsis: save.synopsis,
         summarizer,
         facts: save.facts,
+        claims: save.claims,
         sustained_cg: save.sustained_cg,
         epilogue: save.epilogue.clone(),
         // 卓は揮発 (契約 participants) — セーブから復元しない。再開時はホストが張り直す。
@@ -378,6 +380,7 @@ pub(crate) fn session_save_of(sess: &GameSession) -> SessionSave {
         synopsis: sess.synopsis.clone(),
         sustained_cg: sess.sustained_cg.clone(),
         epilogue: sess.epilogue.clone(),
+        claims: sess.claims.clone(),
     }
 }
 

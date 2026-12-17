@@ -77,7 +77,7 @@ cargo run -p harness --bin play -- spec-vocab / spec-assemble           # 作者
 - ✅ 移動を語るターンに行き先の顔ぶれを見せる spec 39（`present_on_arrival`・出口の行に「着くと居る / ついて来ない」）
 - ✅ 語りの言語 spec 40（package.yaml / シナリオの `language: ja|en`、無宣言なら UI の言語。1 本目の system の末尾に 1 節・あらすじとエピローグにも）
 - ✅ 想起された伏線の役割 spec 41（memoria の `mode: hint | scene`・見せた場面は語り直させず、背景は引用せずに 1 ターン 1〜2 点だけ織り込む）
-- 🟡 即興の設定の台帳 spec 42（GM が語りで決めた設定を別の役割で抽出し、鍵の比較で矛盾を照合する。Muse Memory の claim ledger が前例）— rev1 確定（Q1〜Q5 は推奨どおり）。Phase 0 の判定 = Phase A へ進む（2026-12-17、本物の矛盾は 2 件とも呼び方）。道具は `measure/spec42_phase0/`。rev2 確定（2026-12-18、Q6〜Q8 も推奨どおり）→ rev3 草案（同日、査読 5 点に対応）。残 = rev3 の確認と Phase A の実装
+- 🟡 即興の設定の台帳 spec 42（GM が語りで決めた設定を別の役割で抽出し、鍵の比較で矛盾を照合する。Muse Memory の claim ledger が前例）— rev1 確定（Q1〜Q5 は推奨どおり）。Phase 0 の判定 = Phase A へ進む（2026-12-17、本物の矛盾は 2 件とも呼び方）。道具は `measure/spec42_phase0/`。rev2 確定（2026-12-18、Q6〜Q8 も推奨どおり）→ rev3（同日、査読 5 点に対応）→ Phase A 実装（同日、`harness/src/claims.rs`・開発者モードの台帳タブ）。残 = 実プレイでの観測と締め
 - ⬜ 語りを会話履歴へ spec 33 は保留（キャッシュ目的では畳んだ）/ Jev による語りの剪定は見送り（failures #106）
 - ✅ 開発者モードのメタ質問 `<meta: …>`
 - ✅ CLI `play`（`--package` は単発・campaign 両方、`--save` / `--resume`、`edit`、`build`、`lint`、`--observe`）
@@ -109,7 +109,7 @@ cargo run -p harness --bin play -- spec-vocab / spec-assemble           # 作者
 
 ## テスト数
 
-- 2026-12-02: workspace **548**（gm_core 185 + harness 242 + play の bin 10 + 統合 2 + llm_client 109、live 8 本は ignored）/ app backend **100**（ignored 13、2026-12-17）/ frontend **281**（unit + mount、2026-12-16）。
+- 2026-12-18: workspace **567**（gm_core 185 + harness 261 + play の bin 10 + 統合 2 + llm_client 109、live 8 本は ignored）/ app backend **102**（ignored 13）/ frontend **289**（unit + mount）。
 - 数える手順は 3 本: `cargo test --workspace` / `cd app/src-tauri && cargo test` / `cd app && npm test`。**frontend は `npm run build`（vue-tsc）も走らせる** — vitest は型検査をしない（2026-09-21 に vitest 緑のまま vue-tsc が落ちていた）。
 - テストを足した回はここを書き換える（足した回に数を直さないのが前科のある穴）。これまでの内訳の推移は `docs/ledger/status.md` の「合計」の行。
 
