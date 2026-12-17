@@ -307,6 +307,32 @@ mime は中身から決める（保存名の拡張子は既存の mime 分岐が
 モデルの返答を全部エラーに載せ、`Blocked` と決め打ちしない）/ 料金（応答に金額の欄が無い）/
 参照 2〜3 枚の効き方。
 
+## 追補: Meta muse-image-2.0（2026-12-17、ユーザーの実機エラー → docs → 実 API 検証 → 実装）
+
+設定でモデル名を `muse-image-2.0` にすると、挿絵が「The image_generation tool needs an image model as the
+top-level model, and 'muse-image-2.0' is not one」の 400 で落ちた。**2.0 は Responses API に無い**
+（docs: Muse Image 2 は `/v1/images/generations` と `/v1/images/edits` だけ。1.0 は 3 つとも）。アプリは
+1.0 で確かめた `/v1/responses` + `image_generation` ツールの形だけを送っていた。
+
+先に実 API で 5 枚（$0.01 / 枚）を作って形を確かめた:
+
+| 確かめたこと | 結果 |
+|---|---|
+| 送り口 | 参照なし `generations` / 参照あり `edits`（`images: [{image_url: data URL}]`）、本文は JSON。5 件とも 200 |
+| `size` | **指定した寸法そのまま**（`1536x1024` → 1536×1024・`1280x1920` → 1280×1920）。無指定は 1408×1760 |
+| `reasoning_strength` | `low` を受理（指定なし = high と時間はほぼ同じ 6〜10 秒） |
+| `tool_enablement` | 3 つとも `false` で受理（docs: 2.0 で `true` は 400） |
+| 参照画像 | セシリアの顔アイコン 1 枚で、編み込みの金髪・碧眼・リボン・服の刺繍が保たれ、背景は指示どおり（n=1） |
+| 応答 | `data[0].b64_json`・`output_format`・`size`・`usage.{input,output,total}_tokens`（1 枚 約 2,700〜3,400 + 6,000〜11,000 トークン） |
+
+**決めたこと**: モデル名が `muse-image-1` で始まらなければ Images API（2.0 と将来の版）。1.0 は確かめた
+Responses の形のまま。寸法は 1.0 と同じ約 2.5MP を明示（1600×1600 / 1920×1280 / 1280×1920）。
+解像度段（Detail）は 1.0 と同じく送らない。既定のモデル名は 1.0 のまま（変えるかはユーザー判断）。
+テスト `meta2_uses_the_images_api_with_explicit_pixels`（判定を壊すと落ちることを確認）。
+
+**未確認**: アプリ本体からの 2.0 の生成（実機）/ 2.0 の断られたときの形 / 接続テスト
+`GET /v1/models/muse-image-2.0` が通るか / 2.0 のレート上限（docs に行が無い）。
+
 ## 追補: xAI（grok-imagine-image-2.0）
 
 （2026-10-09、ユーザー要望 → ドキュメントどおりに実装 → 実 API で確認）

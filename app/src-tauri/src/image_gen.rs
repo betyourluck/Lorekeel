@@ -679,7 +679,55 @@ pub fn decode_meta(body: &str) -> Result<(String, Vec<u8>), ImageGenError> {
     Err(ImageGenError::Shape { detail, raw: body.to_string() })
 }
 
-/// Responses 形の `usage.{input_tokens, output_tokens}` (spec 30 Phase B と同じ扱い)。
+/// muse-image-2.0 以降は Images API (`/v1/images/generations` / `edits`) で送る (2026-12-17)。
+/// 2.0 は Responses API に無い (docs) — `/v1/responses` に送ると「image_generation ツールの主モデルが
+/// 画像モデルでない」の 400 が返った。実 API で確かめた 1.0 の形はそのまま残す。
+pub fn meta_uses_images_api(cfg: &ImageGenConfig) -> bool {
+    !cfg.model_or_default().starts_with("muse-image-1")
+}
+
+/// 2.0 の `size` は**指定した寸法そのまま**で返る (1.0 は縦横比だけ・約 2.5MP 固定)。1.0 と同じ寸法を明示する
+/// (16 の倍数・4.6MP 以下。`1280x1920` は 2026-12-17 の実測で同じ寸法が返った)。
+fn meta_images_size(shape: Shape) -> &'static str {
+    match shape {
+        Shape::Square => "1600x1600",
+        Shape::Landscape => "1920x1280",
+        Shape::Portrait => "1280x1920",
+    }
+}
+
+/// Images API の本文 (純関数、2026-12-17 の実 API 5 枚で確かめた形)。参照なしは `generations`、
+/// ありは `edits` に `images: [{image_url: data URL}]` を足す (送った順に `@Image1`..)。
+/// - `output_format: webp`・`reasoning_strength: low` は 1.0 と同じ (low でも 6〜10 秒)
+/// - `tool_enablement` は 3 つとも false (サーバー側の検索とシェルを動かさない。true は 2.0 で 400)
+/// - `response_format` は送らない (既定 b64_json。2.0 は url で 400)
+pub fn encode_meta_images(cfg: &ImageGenConfig, prompt: &str, refs: &[RefImage]) -> Value {
+    let mut body = json!({
+        "model": cfg.model_or_default(),
+        "prompt": prompt,
+        "n": 1,
+        "size": meta_images_size(cfg.shape),
+        "output_format": "webp",
+        "reasoning_strength": "low",
+        "tool_enablement": { "enable_image_search": false, "enable_shell": false, "enable_web_search": false },
+    });
+    if !refs.is_empty() {
+        body["images"] = refs.iter().map(|r| json!({ "image_url": data_url(&r.mime, &r.bytes) })).collect();
+    }
+    body
+}
+
+pub fn meta_images_endpoint(cfg: &ImageGenConfig, with_refs: bool) -> String {
+    let path = if with_refs { "images/edits" } else { "images/generations" };
+    format!("{}/{path}", meta_base(cfg))
+}
+
+/// Images API の応答は `data[0].b64_json` (xAI と同じ形。mime は中身から決める)。
+pub fn decode_meta_images(body: &str) -> Result<(String, Vec<u8>), ImageGenError> {
+    decode_xai(body)
+}
+
+/// Responses 形・Images 形とも `usage.{input_tokens, output_tokens}` (spec 30 Phase B と同じ扱い)。
 pub fn meta_usage(body: &str) -> (Option<u64>, Option<u64>) {
     openai_usage(body)
 }
@@ -1169,10 +1217,15 @@ pub async fn generate(
             if api_key.trim().is_empty() {
                 return Err(ImageGenError::Config("Meta の API キーが未設定です".into()));
             }
-            let body = encode_meta(cfg, prompt, refs);
+            let images_api = meta_uses_images_api(cfg);
+            let (url, body) = if images_api {
+                (meta_images_endpoint(cfg, !refs.is_empty()), encode_meta_images(cfg, prompt, refs))
+            } else {
+                (meta_endpoint(cfg), encode_meta(cfg, prompt, refs))
+            };
             let t0 = std::time::Instant::now();
             let resp = http
-                .post(meta_endpoint(cfg))
+                .post(url)
                 .bearer_auth(api_key)
                 .json(&body)
                 .send()
@@ -1183,7 +1236,7 @@ pub async fn generate(
             if !(200..300).contains(&status) {
                 return Err(classify_status(status, text));
             }
-            let (mime, bytes) = decode_meta(&text)?;
+            let (mime, bytes) = if images_api { decode_meta_images(&text)? } else { decode_meta(&text)? };
             let (prompt_tokens, completion_tokens) = meta_usage(&text);
             Ok(Generated {
                 mime,
@@ -1487,6 +1540,56 @@ mod tests {
         let api = decode_meta(r#"{"error":{"message":"quota exceeded"},"output":[]}"#).unwrap_err();
         assert!(matches!(api, ImageGenError::Api { status: 200, ref body } if body == "quota exceeded"));
         assert!(matches!(decode_meta("not json").unwrap_err(), ImageGenError::Shape { .. }));
+    }
+
+    /// 【Meta muse-image-2.0 (2026-12-17)】2.0 は Responses API に無く (docs: "Muse Image 2 isn't available on
+    /// the Responses API")、`/v1/responses` に送ると「image_generation ツールの主モデルが画像モデルでない」の 400。
+    /// 実 API 5 枚で確かめた形: 参照なしは `images/generations`、ありは `images/edits` に `images[].image_url`
+    /// (data URL)。`size` は**指定した寸法そのまま**で返る (1.0 は縦横比だけ) → 1.0 と同じ約 2.5MP を明示する。
+    /// `tool_enablement` は 3 つとも false (true は 2.0 で 400)。1.0 は従来どおり Responses。
+    #[test]
+    fn meta2_uses_the_images_api_with_explicit_pixels() {
+        let mut m = cfg(Provider::Meta);
+        assert!(!meta_uses_images_api(&m), "既定の muse-image-1.0 は Responses のまま");
+        m.model = "muse-image-2.0".into();
+        assert!(meta_uses_images_api(&m));
+        let body = encode_meta_images(&m, "a fox", &[]);
+        assert_eq!(body["model"], "muse-image-2.0");
+        assert_eq!(body["prompt"], "a fox");
+        assert_eq!(body["n"], 1);
+        assert_eq!(body["size"], "1920x1280", "1.0 の横と同じ寸法");
+        assert_eq!(body["output_format"], "webp");
+        assert_eq!(body["reasoning_strength"], "low");
+        assert_eq!(
+            body["tool_enablement"],
+            json!({"enable_image_search": false, "enable_shell": false, "enable_web_search": false})
+        );
+        for k in ["images", "tools", "input", "store", "stream", "quality", "response_format"] {
+            assert!(body.get(k).is_none(), "{k} は送らない: {body}");
+        }
+        assert_eq!(meta_images_endpoint(&m, false), "https://api.meta.ai/v1/images/generations");
+        m.shape = Shape::Square;
+        assert_eq!(encode_meta_images(&m, "a fox", &[])["size"], "1600x1600");
+        m.shape = Shape::Portrait;
+        assert_eq!(encode_meta_images(&m, "a fox", &[])["size"], "1280x1920");
+
+        let refs = vec![RefImage { name: "akari.webp".into(), mime: "image/webp".into(), bytes: vec![1, 2, 3] }];
+        let body = encode_meta_images(&m, "a fox", &refs);
+        assert_eq!(body["images"], json!([{ "image_url": data_url("image/webp", &[1, 2, 3]) }]));
+        assert_eq!(meta_images_endpoint(&m, true), "https://api.meta.ai/v1/images/edits");
+        m.base_url = "https://api.meta.ai".into();
+        assert_eq!(meta_images_endpoint(&m, true), "https://api.meta.ai/v1/images/edits", "ホスト直なら /v1 を補う");
+
+        // 実測の応答の形 (2026-12-17): data[0].b64_json と usage.{input,output}_tokens。
+        let webp = [b'R', b'I', b'F', b'F', 0, 0, 0, 0, b'W', b'E', b'B', b'P', 9, 9];
+        let ok = format!(
+            r#"{{"created":1797471316,"data":[{{"b64_json":"{}"}}],"output_format":"webp","background":"opaque","usage":{{"input_tokens":2889,"output_tokens":7416,"total_tokens":10305}},"size":"1920x1280"}}"#,
+            base64_encode(&webp)
+        );
+        let (mime, bytes) = decode_meta_images(&ok).unwrap();
+        assert_eq!((mime.as_str(), bytes.as_slice()), ("image/webp", &webp[..]));
+        assert_eq!(meta_usage(&ok), (Some(2889), Some(7416)));
+        assert!(matches!(decode_meta_images(r#"{"created":1,"data":[]}"#), Err(ImageGenError::Shape { .. })));
     }
 
     /// 【xAI grok-imagine (2026-10-09)】送る形: 参照なしは generations・ありは edits (**どちらも
