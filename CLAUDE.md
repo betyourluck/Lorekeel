@@ -78,6 +78,7 @@ cargo run -p harness --bin play -- spec-vocab / spec-assemble           # 作者
 - ✅ 語りの言語 spec 40（package.yaml / シナリオの `language: ja|en`、無宣言なら UI の言語。1 本目の system の末尾に 1 節・あらすじとエピローグにも）
 - ✅ 想起された伏線の役割 spec 41（memoria の `mode: hint | scene`・見せた場面は語り直させず、背景は引用せずに 1 ターン 1〜2 点だけ織り込む）
 - 🟡 即興の設定の台帳 spec 42（GM が語りで決めた設定を別の役割で抽出し、鍵の比較で矛盾を照合する。Muse Memory の claim ledger が前例）— rev1 確定（Q1〜Q5 は推奨どおり）。Phase 0 の判定 = Phase A へ進む（2026-12-17、本物の矛盾は 2 件とも呼び方）。道具は `measure/spec42_phase0/`。rev2 確定（2026-12-18、Q6〜Q8 も推奨どおり）→ rev3（同日、査読 5 点に対応）→ Phase A 実装（同日、`harness/src/claims.rs`・開発者モードの台帳タブ）。残 = 実プレイでの観測と締め
+- ⬜ 再開したときの「前回のところ」と「自分へのひとこと」 spec 44（プレイヤーの 1 行メモ。GM には渡さない）— rev1 確定（2026-12-25、5 点とも推奨どおり）・未実装
 - ⬜ 語りを会話履歴へ spec 33 は保留（キャッシュ目的では畳んだ）/ Jev による語りの剪定は見送り（failures #106）
 - ✅ 開発者モードのメタ質問 `<meta: …>`
 - ✅ CLI `play`（`--package` は単発・campaign 両方、`--save` / `--resume`、`edit`、`build`、`lint`、`--observe`）
