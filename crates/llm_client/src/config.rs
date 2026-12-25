@@ -5,6 +5,12 @@
 use std::time::Duration;
 
 use crate::error::LlmError;
+use crate::local::{is_local_url, LocalTarget, LOCAL_TIMEOUT_SECS};
+
+/// 時間切れの既定 (秒)。ローカルのモデルは入力の処理だけで何分もかかりうる (spec 43)。
+fn default_timeout_secs(base_url: &str) -> u64 {
+    if is_local_url(base_url) { LOCAL_TIMEOUT_SECS } else { 120 }
+}
 
 /// LLM の話し方 (ワイヤプロトコル)。
 ///
@@ -44,7 +50,10 @@ impl Provider {
     /// `/router/` を含む base_url (Router API = chat/completions 互換) は互換のまま —
     /// Gemini の `/openai` 例外と同じ形で、互換の口を選んだ利用者を壊さない。
     pub fn detect(base_url: &str) -> Self {
-        if base_url.contains("api.anthropic.com") {
+        // repo の名前に他社のホスト名が入りうるので、先に見る (spec 43)。
+        if is_local_url(base_url) {
+            Provider::OpenAiCompat
+        } else if base_url.contains("api.anthropic.com") {
             Provider::Anthropic
         } else if base_url.contains("generativelanguage.googleapis.com")
             && !base_url.contains("/openai")
@@ -111,7 +120,7 @@ impl ToolMode {
     /// モデルの性質ではなく、同じ Meta モデルでも OpenRouter 等の中継越しなら
     /// 名前指定が通る (モデル名判定は偽陽性を作る)。
     pub fn detect(base_url: &str) -> Self {
-        if base_url.contains("api.llama.com") {
+        if !is_local_url(base_url) && base_url.contains("api.llama.com") {
             ToolMode::Auto
         } else {
             ToolMode::Forced
@@ -245,10 +254,12 @@ impl LlmConfig {
     ///   選ぶ利益は無く、誤解と意図しない課金の芽だけがある)
     /// - `LLM_TEMPERATURE` = **未設定なら送らない** (provider 既定に委ねる)
     /// - `LLM_MAX_TOKENS` = `4096`
-    /// - `LLM_REQUEST_TIMEOUT_SECS` = `120`, `LLM_MAX_RETRIES` = `3`
+    /// - `LLM_REQUEST_TIMEOUT_SECS` = `120` (ローカルのモデルは `1800`), `LLM_MAX_RETRIES` = `3`
     pub fn from_env() -> Result<Self, LlmError> {
         let api_key = env_opt("LLM_API_KEY").unwrap_or_default();
-        if api_key.trim().is_empty() {
+        // ローカルのモデル (spec 43) の鍵は、起こしたサーバーのものを呼び出しのたびに引く。
+        let local = env_opt("LLM_BASE_URL").is_some_and(|u| is_local_url(&u));
+        if api_key.trim().is_empty() && !local {
             return Err(LlmError::Config(
                 "LLM_API_KEY が未設定です (.env に設定してください)".into(),
             ));
@@ -267,8 +278,12 @@ impl LlmConfig {
                 "LLM_BASE_URL が未設定です (設定 → AIモデル で接続先を選んでください)".into(),
             )
         })?;
+        if let Some(Err(why)) = LocalTarget::parse(&base_url) {
+            return Err(LlmError::Config(why));
+        }
         // 明示 (LLM_PROVIDER) > 自動判定 (base_url)。誤値は起動時に弾く (ネットワーク前)。
         let provider = match env_opt("LLM_PROVIDER") {
+            _ if local => Provider::OpenAiCompat,
             None => Provider::detect(&base_url),
             Some(raw) => Provider::parse_env(&raw, "LLM_PROVIDER")?,
         };
@@ -285,6 +300,7 @@ impl LlmConfig {
             &base_url,
         )?;
 
+        let timeout_secs = env_parse("LLM_REQUEST_TIMEOUT_SECS", default_timeout_secs(&base_url))?;
         let config = Self {
             base_url,
             api_key,
@@ -295,7 +311,7 @@ impl LlmConfig {
             })?,
             temperature,
             max_tokens: env_parse("LLM_MAX_TOKENS", 4096)?,
-            request_timeout: Duration::from_secs(env_parse("LLM_REQUEST_TIMEOUT_SECS", 120)?),
+            request_timeout: Duration::from_secs(timeout_secs),
             max_retries: env_parse("LLM_MAX_RETRIES", 3)?,
             tool_mode,
             provider,
@@ -388,7 +404,11 @@ impl LlmConfig {
             return Ok(None);
         }
         let effective_url = base_url.unwrap_or_else(|| base.base_url.clone());
+        if let Some(Err(why)) = LocalTarget::parse(&effective_url) {
+            return Err(LlmError::Config(why));
+        }
         let provider = match provider {
+            _ if is_local_url(&effective_url) => Provider::OpenAiCompat,
             None => Provider::detect(&effective_url),
             Some(raw) => Provider::parse_env(&raw, &format!("{prefix}_LLM_PROVIDER"))?,
         };
@@ -400,13 +420,19 @@ impl LlmConfig {
         } else {
             ToolMode::detect(&effective_url)
         };
+        // 端末の中と外では待つべき長さが違うので、替わるときは継がない (spec 43)。
+        let request_timeout = if is_local_url(&effective_url) == is_local_url(&base.base_url) {
+            base.request_timeout
+        } else {
+            Duration::from_secs(default_timeout_secs(&effective_url))
+        };
         Ok(Some(Self {
             base_url: effective_url,
             api_key: api_key.unwrap_or_else(|| base.api_key.clone()),
             model: model.unwrap_or_else(|| base.model.clone()),
             temperature: base.temperature,
             max_tokens: base.max_tokens,
-            request_timeout: base.request_timeout,
+            request_timeout,
             max_retries: base.max_retries,
             // provider と同じ理由で **実効 base_url から再判定** — url が変われば
             // tool_choice の実装範囲も変わる (要約だけ別プロバイダに投げる構成が壊れない)。
@@ -428,13 +454,14 @@ impl LlmConfig {
         let base_url = base_url.into();
         let provider = Provider::detect(&base_url);
         let tool_mode = ToolMode::detect(&base_url);
+        let request_timeout = Duration::from_secs(default_timeout_secs(&base_url));
         Self {
             base_url,
             api_key: api_key.into(),
             model: model.into(),
             temperature: None,
             max_tokens: 4096,
-            request_timeout: Duration::from_secs(120),
+            request_timeout,
             max_retries: 3,
             tool_mode,
             provider,

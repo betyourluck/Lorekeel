@@ -445,6 +445,104 @@ locations:
         }
     }
 
+    // --- 空の語り (spec 35 追補、2026-12-25) ------------------------------------------
+
+    /// 台本 1 本を回す (空の語りのテスト用)。
+    async fn play_script(p: &ScriptedProposer, s: &mut GameState, sc: &Scenario, action: &str) -> TurnOutcome {
+        run_turn(p, s, sc, action, 3, Lang::Ja, &[], &[], &[], &[], &[], &[], &[]).await.unwrap()
+    }
+
+    /// 【空の語り → 書き直し】判定つきの提案でも、空の周ではダイスを振らない。書き直した周の出目は、
+    /// 最初から語りがあったときと同じ (空の周で RNG が進んでいれば変わる)。
+    #[tokio::test]
+    async fn empty_narration_is_rewritten_without_consuming_dice() {
+        let sc = scenario();
+        let roll = || vec![StateOp::RequestRoll { sides: 20, dc: 10 }];
+        let mut control = fresh(&sc);
+        let p = ScriptedProposer::new(vec![delta(roll())]);
+        let TurnOutcome::Accepted { rolls: expected, .. } = play_script(&p, &mut control, &sc, "聞き耳").await else {
+            panic!("対照は受理される")
+        };
+
+        let mut s = fresh(&sc);
+        let p = ScriptedProposer::new(vec![StateDelta::new("", roll()), delta(roll())]);
+        let TurnOutcome::Accepted { attempts, retries, rolls, narration, .. } =
+            play_script(&p, &mut s, &sc, "聞き耳").await
+        else {
+            panic!("2 回目で受理のはず")
+        };
+        assert_eq!(attempts, 2);
+        assert_eq!(retries, vec![RetryCause::Rejected(vec![RejectReason::EmptyNarration])]);
+        assert_eq!(narration, "（語り）");
+        assert_eq!(rolls, expected, "出目は変わらない");
+        assert_eq!(s, control, "正本も対照と同じ (空の周は何も残さない)");
+        let second = p.seen_text(2);
+        assert!(second.contains("語り (narration) に本文が無い"), "{second}");
+        assert!(second.contains("ops は変えずに"), "語りだけの問題で ops を直させない: {second}");
+        assert!(!second.contains("提出された ops はエンジンに却下"), "ops は却下していない: {second}");
+    }
+
+    /// 【空の語り × 言語】英語の盤面では、見出しも理由も英語で返す。
+    #[test]
+    fn empty_narration_feedback_is_localized_and_keeps_the_ops() {
+        let en = prompt::rejection_feedback(&[RejectReason::EmptyNarration], Lang::En);
+        assert!(en.contains("keep the ops as they are") && en.contains("the narration has no text"), "{en}");
+        assert!(en.is_ascii(), "日本語を混ぜない: {en}");
+    }
+
+    /// 【空の語り × 上限】最後まで空ならターン失敗。正本は無傷で、理由が提示層へ届く (黙って消えない)。
+    #[tokio::test]
+    async fn empty_narration_to_the_last_attempt_fails_the_turn() {
+        let sc = scenario();
+        let mut s = fresh(&sc);
+        let before = s.clone();
+        let flag = || vec![StateOp::SetFlag { key: "drawer_opened".into(), value: true }];
+        let p = ScriptedProposer::new((0..3).map(|_| StateDelta::new("", flag())).collect());
+        let TurnOutcome::Rejected { last_reasons, attempts } = play_script(&p, &mut s, &sc, "x").await else {
+            panic!("空のまま受理してはいけない")
+        };
+        assert_eq!(attempts, 3);
+        assert_eq!(last_reasons, vec![RejectReason::EmptyNarration]);
+        assert_eq!(s, before);
+    }
+
+    /// 【空の語り × 他の理由】ops の却下と 1 回の自己修復にまとめ、ops も直させる。
+    #[tokio::test]
+    async fn empty_narration_is_reported_together_with_op_reasons() {
+        let sc = scenario();
+        let mut s = fresh(&sc);
+        let p = ScriptedProposer::new(vec![
+            StateDelta::new("", vec![StateOp::AddItem { item: "master_key".into() }]),
+            delta(vec![]),
+        ]);
+        let TurnOutcome::Accepted { attempts, .. } = play_script(&p, &mut s, &sc, "x").await else { panic!() };
+        assert_eq!(attempts, 2);
+        let second = p.seen_text(2);
+        assert!(second.contains("本文が無い") && second.contains("master_key"), "{second}");
+        assert!(second.contains("ops を修正し") && !second.contains("ops は変えずに"), "{second}");
+    }
+
+    /// 【空の語り × 話者を緩く扱う設定】`ラベル「」` に降ろした段はラベルしか無い = 空のまま受理しない。
+    #[tokio::test]
+    async fn empty_line_of_an_unknown_speaker_is_empty_even_when_lenient() {
+        let sc = dialogue_scenario();
+        let mut s = sc.initial_state(1);
+        let p = ScriptedProposer::lenient(vec![spoken(&[("凛花さん", "")]), spoken(&[("rinka", "遅いわね")])]);
+        let TurnOutcome::Accepted { attempts, .. } = play_script(&p, &mut s, &sc, "x").await else { panic!() };
+        assert_eq!(attempts, 2);
+    }
+
+    /// 【巻き込まない】開発者のメタ質問は、説明が narration・ops と summary が空の形 (DEV_META の指示どおり)。
+    /// 語りはあるので 1 回で通る。
+    #[tokio::test]
+    async fn meta_answer_with_no_ops_and_no_summary_is_accepted() {
+        let sc = scenario();
+        let mut s = fresh(&sc);
+        let p = ScriptedProposer::new(vec![StateDelta::new("盤面に居ると書かれていたためです。", vec![])]);
+        let r = play_script(&p, &mut s, &sc, "<meta: なぜ？>").await;
+        assert!(matches!(r, TurnOutcome::Accepted { attempts: 1, .. }), "{r:?}");
+    }
+
     /// 【却下→再生成】幻のアイテムは却下され、続く合法提案で受理される (self_repair の核)。
     #[tokio::test]
     async fn regenerates_after_rejection() {

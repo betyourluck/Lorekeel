@@ -49,7 +49,7 @@ permission to load code from it. Apple Silicon only; there is no Intel build.
 live in the macOS Keychain. Delete them before uninstalling with **Settings → AI Model →
 Delete all saved API keys** (see [PRIVACY.md](PRIVACY.md#deleting-your-data)).
 
-After launching, go to **Settings → AI Model** and set the `base_url` / `model` / `api_key` of the AI service you use. Anthropic, Gemini, OpenAI, and any OpenAI-compatible endpoint (a cloud service or a local server) work; the wire format is detected from the URL. Play scenario packages by adding a folder or fetching them from the distribution site.
+After launching, go to **Settings → AI Model** and set the `base_url` / `model` / `api_key` of the AI service you use. Anthropic, Gemini, OpenAI, and any OpenAI-compatible endpoint (a cloud service or a local server) work; the wire format is detected from the URL. **Experimental:** under *Local models* on the same screen you can also download a GGUF model and run it on your own computer with no API key (no model has been confirmed to work well as a game master yet). Play scenario packages by adding a folder or fetching them from the distribution site.
 
 ## Design core — separation of powers
 

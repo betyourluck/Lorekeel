@@ -19,6 +19,9 @@ mod config;
 mod error;
 mod gemini;
 pub mod jev;
+pub mod local;
+#[cfg(test)]
+mod local_tests;
 #[cfg(test)]
 mod golden;
 #[cfg(test)]
@@ -472,6 +475,7 @@ mod tests {
             }],
             tool_choice: Some(wire::ToolChoice::force(EMIT_DELTA_TOOL)),
             reasoning_effort: None,
+            chat_template_kwargs: None,
         };
         let body = serde_json::to_value(&req).unwrap();
         assert_eq!(body["tool_choice"]["type"], "function");
@@ -492,6 +496,7 @@ mod tests {
             tools: vec![],
             tool_choice: None,
             reasoning_effort: None,
+            chat_template_kwargs: None,
         };
         let pbody = serde_json::to_value(&plain).unwrap();
         assert!(pbody.get("tools").is_none(), "ツール無しなら tools は出さない");

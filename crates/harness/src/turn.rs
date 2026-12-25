@@ -559,6 +559,7 @@ pub async fn run_turn<P: DeltaProposer>(
         // 合わせて 1 回の自己修復に載せる (片方ずつ直させると往復が増える)。
         // 解決の方針は提案者 (= モデルの設定) が答える: lenient なら引けない話者名の段を
         // 地の文に降ろす (弱いモデル向けの逃げ道。不在・操作中の照合は下の apply_checked で変わらず効く)。
+        // 本文が 1 字も無い語りもここで却下になる (EmptyNarration)。適用より前なのでダイスは振られない。
         let resolved =
             gm_core::resolve_narration_with(scenario, &delta.narration, proposer.speaker_policy());
         let mut reasons: Vec<RejectReason> = match &resolved {

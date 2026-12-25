@@ -15,6 +15,7 @@ import {
   pricingFormFromEntry,
   type PriceTable,
 } from "../../prices";
+import { localContext, localProfile, profileUses, withLocalContext, type LocalModelRef } from "../../localModels";
 import { deleteProfileSecret } from "../../profileSecrets";
 import {
   newProfileId,
@@ -152,8 +153,22 @@ export function useModelSettings(secrets: SecretStatus) {
     };
     llmWarnings.value = []; // 表示を替えただけ = まだ書いていないので前の警告は当たらない
     pricingForm.value = pricingToForm(p.pricing);
-    contextForm.value = contextToForm(p.contextTokens);
+    contextForm.value = contextToForm(localContext(p.baseUrl) ?? p.contextTokens);
     llmStatus.value = t("settings.status.profileShowing", { name: p.name });
+  }
+
+  // spec 43: 入れたローカルのモデルを登録し、下のフォームへ出す。同じモデルの登録があればそれを選ぶだけ。
+  // .env には書かない (他の登録と同じく「保存」が決める)。
+  async function addLocalProfile(model: LocalModelRef) {
+    let p = profiles.value.find((x) => profileUses(x, model));
+    if (!p) {
+      p = localProfile(model);
+      profiles.value = [...profiles.value, p];
+      await saveProfiles(profiles.value);
+    }
+    selectedProfileId.value = p.id;
+    onSelectProfile();
+    llmStatus.value = t("localModels.registered", { name: p.name });
   }
 
   // [➕] 表示名の入力欄を開く。設定は下のフォームの現在値を登録する。
@@ -171,6 +186,7 @@ export function useModelSettings(secrets: SecretStatus) {
       llmStatus.value = t("settings.status.nameRequired");
       return;
     }
+    applyLocalContext();
     const profile: AiModelProfile = {
       id: newProfileId(),
       name,
@@ -342,10 +358,17 @@ export function useModelSettings(secrets: SecretStatus) {
   // 選択中の登録モデルがあるか (「登録モデルも更新」の可否)。
   const canUpdateProfile = computed(() => profiles.value.some((p) => p.id === selectedProfileId.value));
 
+  // spec 43: ローカルのモデルのコンテキスト長は接続先に書く (サーバーの起動時にしか決められない)。人が触る欄は
+  // 「コンテキスト長」の 1 つで、書く直前にここで写す。空なら接続先の値のまま。
+  function applyLocalContext() {
+    llm.value.base_url = withLocalContext(llm.value.base_url, parseContextTokens(contextForm.value));
+  }
+
   // `sync` = 書いた .env と一致する登録を選択状態にする。「保存 + 登録モデルを更新」は
   // 自分で選択を決めるので false で呼ぶ (書き換える前の登録簿で同期すると、偶然一致した
   // **別の**登録へ選択とフォームが飛ぶ)。
   async function saveLlm(sync = true): Promise<boolean> {
+    applyLocalContext();
     llmStatus.value = t("settings.status.saving");
     try {
       llmWarnings.value = await invoke<string[]>("set_llm_config", {
@@ -432,6 +455,7 @@ export function useModelSettings(secrets: SecretStatus) {
     cancelAddForm,
     saveDraft,
     deleteProfile,
+    addLocalProfile,
     summaryProfileId,
     summaryStatus,
     applySummaryProfile,

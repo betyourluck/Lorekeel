@@ -81,6 +81,69 @@ pub(crate) fn encode(req: &ChatRequest, mode: ToolMode) -> wire::ChatRequest {
         reasoning_effort: reasoning_effort(&req.model, req.effort, !tools.is_empty()),
         tools,
         tool_choice,
+        chat_template_kwargs: None,
+    }
+}
+
+/// ローカルのモデル (spec 43) へ送る形に直す。**外の接続先への要求には掛けない。**
+///
+/// - **system は先頭に 1 本だけ**: Qwen3.5 の chat template は、2 本目 (あらすじ) と末尾 (JSON 指示) の
+///   system を `System message must be at the beginning.` で断る (500)。先頭の群は 1 本に、
+///   以後の system は直前の user の末尾へ足す。
+/// - **思考の深さを必ず言う**: 言わないと、思考だけで出力上限を使い切って呼び出しが出ない。止め方は
+///   モデルで違う (Qwen = `enable_thinking` / Glimmer = `reasoning_effort` だけが効く) が、template は
+///   知らない引数を無視するので、両方送ればモデルを見分けなくてよい。
+/// - **語りは 1 段以上**: [`require_narration`]。
+pub(crate) fn adapt_for_local(req: &mut wire::ChatRequest, effort: Option<Effort>) {
+    let mut out: Vec<wire::OaiMessage> = Vec::with_capacity(req.messages.len());
+    for mut m in std::mem::take(&mut req.messages) {
+        if m.role == Role::System {
+            let only_system = out.len() == 1 && out[0].role == Role::System;
+            match out.last_mut() {
+                Some(last) if only_system || last.role == Role::User => {
+                    let head = last.content.take().unwrap_or_default();
+                    last.content = Some(format!("{head}\n\n{}", m.content.unwrap_or_default()));
+                    continue;
+                }
+                None => {}
+                Some(_) => m.role = Role::User,
+            }
+        }
+        out.push(m);
+    }
+    req.messages = out;
+    for tool in &mut req.tools {
+        if tool.function.name == crate::EMIT_DELTA_TOOL {
+            require_narration(&mut tool.function.parameters);
+        }
+    }
+    let depth = match effort {
+        None | Some(Effort::Low) => "low",
+        Some(Effort::Medium) => "medium",
+        Some(Effort::High) => "high",
+        Some(Effort::XHigh) | Some(Effort::Max) => "xhigh",
+    };
+    req.chat_template_kwargs = Some(serde_json::json!({
+        "enable_thinking": effort.is_some(),
+        "reasoning_effort": depth,
+    }));
+}
+
+/// `emit_delta` の schema で、`narration` を必須かつ 1 段以上にする。
+///
+/// llama-server は schema を文法にして出力を縛るので、許した形は出るし、禁じた形は出ない。元の schema は
+/// 語りの省略も空配列も許し、小さいモデルは `"narration":[]` + `summary` だけを出す (spec 43 D9 の実測)。
+/// 空の文字列は防げないので、受け止めるのは今までどおり `RejectReason::EmptyNarration`。
+fn require_narration(schema: &mut serde_json::Value) {
+    let Some(narration) = schema.pointer_mut("/properties/narration").and_then(|n| n.as_object_mut()) else {
+        return;
+    };
+    narration.insert("minItems".into(), 1.into());
+    if let Some(root) = schema.as_object_mut() {
+        let required = root.entry("required").or_insert_with(|| serde_json::json!([]));
+        if let Some(list) = required.as_array_mut().filter(|l| !l.iter().any(|v| v == "narration")) {
+            list.push("narration".into());
+        }
     }
 }
 

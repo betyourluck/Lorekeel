@@ -121,6 +121,7 @@ pub(crate) fn set_llm_config(
         ("LLM_LENIENT_SPEAKERS".to_string(), lenient_s.to_string()),
     ];
     let store_warnings = persist_config(&app, &updates)?;
+    crate::commands::local_llm::assignments_changed(&app);
     // 3) 組み合わせの警告を返す (`LlmConfig::warnings`)。**この呼び出しが production 初**
     //    — 守り自体は spec 12 Phase B から在ったのにテストからしか呼ばれておらず、
     //    「思考が本文を食い潰す」も「effort + temperature で 400」も人に届いていなかった。
@@ -278,6 +279,7 @@ pub(crate) fn set_profile_llm_config(
     for (k, v) in &updates {
         std::env::set_var(k, v);
     }
+    crate::commands::local_llm::assignments_changed(app);
     persist_config(app, &updates).map(|_| ())
 }
 

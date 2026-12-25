@@ -1,7 +1,7 @@
 //! spec 35: 台詞と地の文の分離 — 話者の解決と照合。
 //!
 //! GM の語り (`StateDelta.narration`) を「地の文と話者つき台詞を順に並べた段」にする。
-//! **本文は検証しない** (LLM の領分) が、**話者は照合する** — 台詞が登場人物の id つきで出れば、
+//! **本文の内容は検証しない** (LLM の領分。1 字も無い語りだけは却下する) が、**話者は照合する** — 台詞が登場人物の id つきで出れば、
 //! その場にいない人物の台詞 (#47・#49) と、多人数で人が操作している人物の台詞の代筆をエンジンの事実で
 //! 却下できる。単騎の主人公の台詞は通す (主人公の吹き出しで出し読み上げない = 2026-10-16 ユーザー決定)。
 //!
@@ -67,12 +67,22 @@ impl From<Vec<Segment>> for Narration {
     }
 }
 
+/// 読める本文が無いか。空白のほか、ゼロ幅文字 (Rust の空白に入らない) と、台詞を囲む括弧・引用符だけの
+/// 文字列も空とみなす。「……」のような沈黙は本文。
+fn is_blank_text(s: &str) -> bool {
+    s.chars().all(|c| {
+        c.is_whitespace()
+            || matches!(c, '\u{200b}'..='\u{200d}' | '\u{2060}' | '\u{feff}')
+            || matches!(c, '「' | '」' | '『' | '』' | '"' | '“' | '”')
+    })
+}
+
 impl Narration {
-    /// 中身が空 (空白だけを含む) か。
+    /// 読める本文が 1 字も無い ([`is_blank_text`]) か。
     pub fn is_empty(&self) -> bool {
         match self {
-            Narration::Raw(s) => s.trim().is_empty(),
-            Narration::Segments(v) => v.iter().all(|s| s.text.trim().is_empty()),
+            Narration::Raw(s) => is_blank_text(s),
+            Narration::Segments(v) => v.iter().all(|s| is_blank_text(&s.text)),
         }
     }
 
@@ -363,7 +373,27 @@ pub struct ResolvedNarration {
 /// - strict: 引けない話者 (`AmbiguousSpeaker` / `UnknownSpeaker`) があれば全段ぶんの理由で `Err`。
 /// - lenient: その段を地の文 `ラベル「text」` に降ろして `Ok` にし、理由は `demoted` に残す。
 ///   照合 ([`apply_checked`] の不在・操作中) は方針によらない — ここでは名前を引くだけ。
+/// - 読める本文が 1 字も無い語りは、方針によらず `EmptyNarration` で `Err` (data_contract
+///   `DialogueSegments.empty_narration`)。書かれた語りと解決後の段の両方を見る: lenient が作る
+///   `ラベル「」` はラベルのせいで空に見えず、生の文字列の `名前「」` は解決して初めて空と分かる。
 pub fn resolve_narration_with(
+    scenario: &Scenario,
+    narration: &Narration,
+    policy: SpeakerPolicy,
+) -> Result<ResolvedNarration, Vec<RejectReason>> {
+    let resolved = resolve_speakers(scenario, narration, policy);
+    let empty = narration.is_empty()
+        || matches!(&resolved, Ok(r) if r.segments.iter().all(|s| is_blank_text(&s.text)));
+    if !empty {
+        return resolved;
+    }
+    let mut reasons = resolved.err().unwrap_or_default();
+    reasons.push(RejectReason::EmptyNarration);
+    Err(reasons)
+}
+
+/// 話者を引くだけの本体 ([`resolve_narration_with`] が空の語りの却下を足す)。
+fn resolve_speakers(
     scenario: &Scenario,
     narration: &Narration,
     policy: SpeakerPolicy,
@@ -824,6 +854,50 @@ triggers:
         .unwrap();
         assert_eq!(plain(&s, &segs), "霧が出た。\n凛花「遅いわね」\n店員「毎度」");
         assert_eq!(plain_for_gm(&s, &segs), "霧が出た。\n凛花 (rinka):「遅いわね」\n店員:「毎度」");
+    }
+
+    /// 【空の語り】読める本文が 1 字も無い語りは、形によらず `EmptyNarration` で却下する。
+    /// 台詞の「」だけ・lenient が作る `ラベル「」` のように、解決の途中で空になる (空でなく見える) 形も拾う。
+    #[test]
+    fn narration_without_any_text_is_rejected_in_every_shape() {
+        let s = sc();
+        let cases: Vec<(&str, Narration)> = vec![
+            ("空配列", Narration::Segments(vec![])),
+            ("欄なし", serde_yaml::from_str::<StateDelta>("ops: []").unwrap().narration),
+            ("null", serde_yaml::from_str::<Narration>("null").unwrap()),
+            ("空文字", Narration::Raw(String::new())),
+            ("空白だけ", Narration::Raw(" \n\t　".into())),
+            ("ゼロ幅文字だけ", Narration::Raw("\u{200b}\u{feff}".into())),
+            ("本文が空の段だけ", Narration::Segments(vec![prose(""), line("rinka", " ")])),
+            ("括弧だけの台詞", Narration::Segments(vec![line("rinka", "「」")])),
+            ("生の文字列の空の台詞", Narration::Raw("凛花「」".into())),
+            ("引けない話者の空の台詞", Narration::Segments(vec![line("凛花さん", "「」")])),
+        ];
+        let mut passed = Vec::new();
+        for (name, n) in &cases {
+            for policy in [SpeakerPolicy::Strict, SpeakerPolicy::Lenient] {
+                let r = resolve_narration_with(&s, n, policy);
+                if !matches!(&r, Err(reasons) if reasons.contains(&RejectReason::EmptyNarration)) {
+                    passed.push(format!("{name} / {policy:?}"));
+                }
+            }
+        }
+        assert!(passed.is_empty(), "空なのに EmptyNarration にならない形: {passed:#?}");
+    }
+
+    /// 【空の語り】本文がどこか 1 段にあれば通す — 沈黙の台詞も本文、空の段が混ざるだけなら却下しない。
+    #[test]
+    fn narration_with_some_text_is_not_called_empty() {
+        let s = sc();
+        for n in [
+            Narration::Segments(vec![line("rinka", "……")]),
+            Narration::Segments(vec![prose(""), prose("雨。")]),
+            Narration::Raw("雨。".into()),
+        ] {
+            for policy in [SpeakerPolicy::Strict, SpeakerPolicy::Lenient] {
+                assert!(resolve_narration_with(&s, &n, policy).is_ok(), "{n:?} / {policy:?}");
+            }
+        }
     }
 
     /// 【書式漏れの救済 (spec 35 ⑦)】GM が直前の語りの還流 (`plain_for_gm`) の書式 `名前 (id):「…」` を

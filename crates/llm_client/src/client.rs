@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use crate::anthropic;
 use crate::canonical;
@@ -45,6 +45,7 @@ use crate::config::{LlmConfig, Provider, ToolMode};
 use crate::usage::{UsageEvent, LlmLedger, UsageSink};
 use crate::error::LlmError;
 use crate::gemini;
+use crate::local::{installed_host, is_local_url, LocalEndpoint, LocalModelHost, LocalModelReason, LocalTarget};
 use crate::openai_compat;
 use crate::parse;
 use crate::responses;
@@ -134,8 +135,18 @@ pub(crate) fn cache_floor(config: &LlmConfig) -> u64 {
         // miss を一切数えない = 警告の対象外 (ヒットすれば計測には正直に載る)。
         Provider::Responses if config.base_url.contains("api.meta.ai") => u64::MAX,
         Provider::Anthropic => 4096,
+        // ローカルのモデルに課金は無く、役割を交互に使えば読み直しは普通に起きる = 警告の対象外。
+        _ if is_local_url(&config.base_url) => u64::MAX,
         _ => 0,
     }
+}
+
+/// chat/completions の 1 回分の宛先。
+struct Route {
+    url: String,
+    api_key: String,
+    /// ローカルのモデルのときだけ `Some`。持っている間、ホストはこのサーバーを替えない。
+    local: Option<LocalEndpoint>,
 }
 
 /// クラウド LLM ナレーター脚。
@@ -185,13 +196,18 @@ pub struct LlmClient {
     usage: Mutex<LlmLedger>,
     /// spec 30: app が配る受け口 (jsonl 追記)。llm_client は呼ぶだけ。
     usage_sink: Option<UsageSink>,
+    /// spec 43: ローカルのモデルのホスト (テスト用の差し替え)。`None` ならプロセスに登録された 1 つを使う。
+    local_host: Option<Arc<dyn LocalModelHost>>,
 }
 
 impl LlmClient {
     pub fn new(config: LlmConfig) -> Result<Self, LlmError> {
-        let http = reqwest::Client::builder()
-            .timeout(config.request_timeout)
-            .build()?;
+        let mut builder = reqwest::Client::builder().timeout(config.request_timeout);
+        if is_local_url(&config.base_url) {
+            // 127.0.0.1 への要求をシステムのプロキシへ渡さない (渡すと依頼文が端末の外へ出る)。
+            builder = builder.no_proxy();
+        }
+        let http = builder.build()?;
         let config_tool_mode = config.tool_mode;
         let floor = cache_floor(&config);
         Ok(Self {
@@ -206,6 +222,7 @@ impl LlmClient {
             role: String::new(),
             usage: Mutex::new(LlmLedger::default()),
             usage_sink: None,
+            local_host: None,
             tool_mode: Mutex::new(config_tool_mode),
             // 既定 = additive 盤面 (従来どおり)。percentile 判定 op は隠す。
             excluded_ops: vec!["check_under".to_string()],
@@ -242,6 +259,12 @@ impl LlmClient {
     /// spec 30: 1 リクエスト 1 イベントの受け口 (builder)。
     pub fn with_usage_sink(mut self, sink: UsageSink) -> Self {
         self.usage_sink = Some(sink);
+        self
+    }
+
+    /// ローカルのモデルのホストを差し替える (builder)。app は [`crate::local::install_local_host`] を使う。
+    pub fn with_local_host(mut self, host: Arc<dyn LocalModelHost>) -> Self {
+        self.local_host = Some(host);
         self
     }
 
@@ -542,8 +565,33 @@ impl LlmClient {
         Ok(resp)
     }
 
+    /// この呼び出しの宛先を決める。ローカルのモデル (spec 43) なら、ホストから URL と鍵を引く
+    /// (動いていなければここで起きる)。返りの印は答え終わるまで持つ。
+    async fn route(&self) -> Result<Route, LlmError> {
+        let Some(target) = LocalTarget::parse(&self.config.base_url) else {
+            return Ok(Route { url: self.config.chat_endpoint(), api_key: self.config.api_key.clone(), local: None });
+        };
+        let target = target.map_err(LlmError::Config)?;
+        let model = target.model.label();
+        let host = self.local_host.clone().or_else(installed_host).ok_or_else(|| LlmError::LocalModel {
+            model: model.clone(),
+            reason: LocalModelReason::NotRunning,
+            detail: "推論サーバーを起こす側が登録されていない".into(),
+        })?;
+        let endpoint = host.endpoint(&target).await.map_err(|e| LlmError::LocalModel {
+            model,
+            reason: e.reason,
+            detail: e.detail,
+        })?;
+        Ok(Route {
+            url: format!("{}/chat/completions", endpoint.base_url.trim_end_matches('/')),
+            api_key: endpoint.api_key.clone(),
+            local: Some(endpoint),
+        })
+    }
+
     /// chat/completions を 1 回叩く (リトライ無し)。
-    async fn chat_once(&self, req: &ChatRequest) -> Result<ChatResponse, LlmError> {
+    async fn chat_once(&self, req: &ChatRequest, route: &Route) -> Result<ChatResponse, LlmError> {
         // 診断: LLM_DEBUG が設定されていれば送信ボディと生応答を stderr に出す。
         // tool_choice/schema を受理しつつ応答形が噛み合わないサーバ (Grok 等) の切り分け用。
         let debug = std::env::var("LLM_DEBUG").is_ok();
@@ -555,8 +603,8 @@ impl LlmClient {
         }
         let resp = self
             .http
-            .post(self.config.chat_endpoint())
-            .bearer_auth(&self.config.api_key)
+            .post(&route.url)
+            .bearer_auth(&route.api_key)
             // xAI の sticky routing (#45)。他サーバは未知ヘッダとして無視する。
             .header("x-grok-conv-id", &self.conv_id)
             .json(req)
@@ -613,11 +661,15 @@ impl LlmClient {
         &self,
         req: &canonical::ChatRequest,
     ) -> Result<canonical::ChatResponse, LlmError> {
+        let route = self.route().await?;
         loop {
             // lock は await を跨がない (判定して即 drop — spec 13 の gemini_cache と同じ規律)。
             let mode = *self.tool_mode.lock().expect("tool_mode lock");
-            let wire_req = openai_compat::encode(req, mode);
-            match self.compat_with_retry(&wire_req, req.max_tokens).await {
+            let mut wire_req = openai_compat::encode(req, mode);
+            if route.local.is_some() {
+                openai_compat::adapt_for_local(&mut wire_req, req.effort);
+            }
+            match self.compat_with_retry(&wire_req, req.max_tokens, &route).await {
                 Err(LlmError::Api { status: 400, body })
                     if openai_compat::blames_tool_choice(&body) =>
                 {
@@ -641,11 +693,12 @@ impl LlmClient {
         &self,
         req: &ChatRequest,
         limit: u32,
+        route: &Route,
     ) -> Result<canonical::ChatResponse, LlmError> {
         let mut attempt = 0;
         loop {
             attempt += 1;
-            let result = match self.chat_once(req).await {
+            let result = match self.chat_once(req, route).await {
                 Ok(raw) => openai_compat::decode(raw)
                     .and_then(|r| openai_compat::reject_empty_reasoning(r, limit)),
                 Err(e) => Err(e),
@@ -653,7 +706,10 @@ impl LlmClient {
             match result {
                 Ok(resp) => return Ok(resp),
                 Err(e) => {
-                    if attempt >= self.config.max_retries || !e.is_transient() {
+                    // ローカルのモデル: 落ちたサーバーの同じ URL へ撃ち直しても届かず、時間切れを撃ち直せば
+                    // 同じだけ待つ。次の呼び出しで起こし直す (spec 43 D5)。
+                    let gone = route.local.is_some() && matches!(e, LlmError::Http { .. });
+                    if attempt >= self.config.max_retries || !e.is_transient() || gone {
                         return Err(e);
                     }
                     // 1s, 2s, 4s ... 上限 10s (wait_exponential(min=1, max=10) 同型)。

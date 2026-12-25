@@ -47,7 +47,7 @@ brew install --cask betyourluck/tap/lorekeel
 密钥保存在 macOS 钥匙串中。请在卸载前于应用内 **Settings → AI Model → Delete all saved API keys**
 删除（参见 [PRIVACY.md](PRIVACY.md#deleting-your-data)）。
 
-启动后，前往应用内 **Settings → AI Model**，设置所用 AI 服务的 `base_url` / `model` / `api_key`。支持 Anthropic、Gemini、OpenAI 以及任何 OpenAI 兼容端点（云端服务或本地服务器），请求格式会根据 URL 自动判断。通过添加文件夹或从分发站点获取，即可游玩剧本包。
+启动后，前往应用内 **Settings → AI Model**，设置所用 AI 服务的 `base_url` / `model` / `api_key`。支持 Anthropic、Gemini、OpenAI 以及任何 OpenAI 兼容端点（云端服务或本地服务器），请求格式会根据 URL 自动判断。**实验性功能：** 在同一界面的 *Local models* 中，还可以下载 GGUF 模型，无需 API 密钥即可在自己的电脑上运行（目前尚无经确认能胜任 GM 的模型）。通过添加文件夹或从分发站点获取，即可游玩剧本包。
 
 ## 设计核心——三权分立
 

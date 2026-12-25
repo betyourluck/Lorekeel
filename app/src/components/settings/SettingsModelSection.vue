@@ -3,12 +3,14 @@
  * 設定 > AIモデル (.env 連動)。状態は useModelSettings / useSecretStatus / useUsagePanel
  * (SettingsDialog が持つ)。鍵の一括削除は 3 タブにまたがるので親へ上げる。
  */
-import type { PropType } from "vue";
+import { computed, ref, type PropType } from "vue";
 
 import { t } from "../../i18n";
+import { isLocalUrl } from "../../localModels";
 import { DEFAULT_PRICE_TABLE_URL } from "../../prices";
 import HelpNote from "../HelpNote.vue";
 import Icon from "../Icon.vue";
+import SettingsLocalModels from "./SettingsLocalModels.vue";
 import SettingsUsagePanel from "./SettingsUsagePanel.vue";
 import type { ModelSettings } from "./useModelSettings";
 import type { SecretStatus } from "./useSecretStatus";
@@ -39,6 +41,7 @@ const {
   cancelAddForm,
   saveDraft,
   deleteProfile,
+  addLocalProfile,
   summaryProfileId,
   summaryStatus,
   applySummaryProfile,
@@ -59,6 +62,11 @@ const {
   profileKeyFallback,
   deleteKeysStatus,
 } = props.secrets;
+
+// spec 43: ローカルのモデルを指している登録には API キーが無い。接続先の欄は残す (外の接続先へ書き換える道を塞がない)。
+const isLocal = computed(() => isLocalUrl(llm.value.base_url));
+// 開いたときだけ中身を組む (組むと手元の一覧を読みに行く)。
+const showLocal = ref(false);
 </script>
 
 <template>
@@ -116,7 +124,8 @@ const {
       <input v-model="llm.base_url" :placeholder="t('settings.model.endpointPlaceholder')"
         class="mt-1 block w-full rounded bg-ash/40 px-2 py-1 text-parchment focus:outline-none" />
     </label>
-    <label class="block text-sm text-parchment/70">
+    <p v-if="isLocal" class="text-xs text-parchment/60" data-testid="local-profile-note">{{ t("localModels.profileNote") }}</p>
+    <label v-else class="block text-sm text-parchment/70">
       {{ t("settings.model.apiKey") }}
       <input v-model="llm.api_key" type="password" :placeholder="t('settings.model.apiKeyPlaceholder')"
         class="mt-1 block w-full rounded bg-ash/40 px-2 py-1 text-parchment focus:outline-none" />
@@ -235,6 +244,15 @@ const {
     <p class="text-parchment/40 text-xs">
       {{ t("settings.model.saveNote") }}
     </p>
+
+    <!-- ローカルモデル (spec 43)。登録を作ると上の欄に出る。 -->
+    <div class="pt-3 border-t border-ash/60 space-y-2">
+      <button type="button" class="flex w-full items-center gap-2 text-left text-sm font-bold text-parchment"
+        :aria-expanded="showLocal" data-testid="local-toggle" @click="showLocal = !showLocal">
+        <span class="text-parchment/60">{{ showLocal ? "▾" : "▸" }}</span>{{ t("localModels.title") }}
+      </button>
+      <SettingsLocalModels v-if="showLocal" @register="addLocalProfile" />
+    </div>
 
     <!-- あらすじ要約用モデル (spec 10)。長編の章あらすじ生成に使う。安いモデルで十分。 -->
     <div class="pt-3 border-t border-ash/60 space-y-2">

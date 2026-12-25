@@ -51,6 +51,10 @@ pub enum LlmError {
     #[error("構造化出力が得られなかった (tool_call 不在かつ content も JSON でない)")]
     NoStructuredOutput,
 
+    /// ローカルのモデル (spec 43) を使えない。非一過性 — 同じ設定のまま送り直しても起きない。
+    #[error("ローカルのモデル {model} を使えません: {} ({detail})", reason.message())]
+    LocalModel { model: String, reason: crate::local::LocalModelReason, detail: String },
+
     /// JSON のパースに失敗。**`raw` を保持** して再生成プロンプトに添えられるようにする。
     #[error("構造化出力のパース失敗: {source}\n--- raw ---\n{raw}")]
     Parse {

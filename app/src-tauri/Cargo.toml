@@ -41,3 +41,5 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "sync-s
 gm_core = { path = "../../crates/gm_core" }
 llm_client = { path = "../../crates/llm_client" }
 harness = { path = "../../crates/harness" }
+# spec 43: この端末で動かすモデル (推論サーバーと GGUF の取得・子プロセスの管理)。
+local_llm = { path = "../../crates/local_llm" }

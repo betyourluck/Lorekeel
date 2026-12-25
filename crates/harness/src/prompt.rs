@@ -1272,10 +1272,23 @@ pub fn degree_label_ja(degree: &str) -> &'static str {
 /// 却下された時に LLM へ戻す修正指示。構造化理由を `lang` でレンダリングして見せ、
 /// ops を直させる (self_repair の核)。
 pub fn rejection_feedback(reasons: &[RejectReason], lang: Lang) -> String {
-    let mut s = String::from(
-        "提出された ops はエンジンに却下されました。以下の理由をすべて解消し、\
-         今ある盤面の事実だけを使って ops を修正し、emit_delta を再提出してください。\n",
-    );
+    // 空の語りだけが理由なら ops は却下していない。「ops を修正し」と言うと、正しい ops を直しにいく
+    // (#93・#123: 事実と違う却下文はモデルを誤らせる)。
+    let only_empty = !reasons.is_empty() && reasons.iter().all(|r| *r == RejectReason::EmptyNarration);
+    let mut s = String::from(match (only_empty, lang) {
+        (true, Lang::Ja) => {
+            "提出は受理されませんでした。直すのは語りだけです。ops は変えずに、語りを書いて \
+             emit_delta を再提出してください。\n"
+        }
+        (true, Lang::En) => {
+            "Your submission was not accepted. Only the narration needs fixing: keep the ops as they are, \
+             write the narration, and submit emit_delta again.\n"
+        }
+        (false, _) => {
+            "提出された ops はエンジンに却下されました。以下の理由をすべて解消し、\
+             今ある盤面の事実だけを使って ops を修正し、emit_delta を再提出してください。\n"
+        }
+    });
     for r in reasons {
         s.push_str(&format!("- {}\n", r.localize(lang)));
     }

@@ -146,6 +146,9 @@ pub enum RejectReason {
     /// spec 35: 話者のラベルが登場人物に近い・名前を含むが一致しない (誤字・敬称つき)。
     /// 名もない人物として素通りさせると照合を抜けるので、候補の id で書き直させる。
     UnknownSpeaker { label: String, candidates: Vec<String> },
+    /// spec 35 追補 (2026-12-25): 語りに読める本文が無い (空配列・空白だけ・本文が空の段だけ)。
+    /// 受理すると、画面に何も出ないままターンだけが進む。
+    EmptyNarration,
     /// 開票 (resolve_vote) は LLM が提案できない (authored トリガーの専権。開票結果の捏造遮断)。
     VoteResolveNotAllowed,
     /// このシナリオに宣言されていない challenge には挑めない (幻チャレンジ遮断)。
@@ -433,6 +436,9 @@ impl RejectReason {
             RejectReason::UnknownSpeaker { label, candidates } => {
                 format!("話者 '{label}' は登場人物 {} に似ているが一致しない (その人物なら speaker に id を書け。別の名もない人物なら、登場人物の名前を含まない呼び名にせよ)", candidates.join(" / "))
             }
+            RejectReason::EmptyNarration => {
+                "語り (narration) に本文が無い (プレイヤーの画面に出るのは narration だけで、summary は出ない。何が見え、誰がどう応じ、何が起きたかを、text に本文を書いた段で 1 つ以上書け)".to_string()
+            }
             RejectReason::VoteNotDeclared => {
                 "この盤面に投票の仕組みは無い (cast_vote は使えない。意図は別の行動・語りで表せ)"
                     .to_string()
@@ -574,6 +580,9 @@ impl RejectReason {
             RejectReason::UnknownSpeaker { label, candidates } => {
                 format!("speaker '{label}' resembles {} but does not match (if it is that character, use the id; for an unnamed extra, use a label that does not contain a character's name)", candidates.join(" / "))
             }
+            RejectReason::EmptyNarration => {
+                "the narration has no text (the player sees only the narration, never the summary; write at least one segment whose text says what the player sees, who responds and how, and what happens)".to_string()
+            }
             RejectReason::VoteNotDeclared => {
                 "this scenario has no voting mechanism (cast_vote is unavailable; express the intent through other actions)".to_string()
             }
@@ -618,6 +627,16 @@ mod tests {
         assert!(en.contains("phone"), "{en}");
         assert!(en.contains("indirect speech"), "{en}");
         assert!(en.contains("without quotation marks"), "{en}");
+    }
+
+    /// 空の語りの却下は「何を書けば通るか」を言う。要約だけ書いて語りを空にした実例 (spec 43 Phase E) が
+    /// 相手なので、summary は画面に出ないことも日英の両方で言う。
+    #[test]
+    fn empty_narration_says_what_to_write() {
+        let ja = RejectReason::EmptyNarration.localize(Lang::Ja);
+        assert!(ja.contains("narration") && ja.contains("summary は出ない") && ja.contains("段で 1 つ以上書け"), "{ja}");
+        let en = RejectReason::EmptyNarration.localize(Lang::En);
+        assert!(en.contains("narration") && en.contains("never the summary") && en.contains("at least one segment"), "{en}");
     }
 
     /// 筋書き専権のフラグへの set_flag は「存在しない」と言わない (宣言はある)。誰が立てるか・

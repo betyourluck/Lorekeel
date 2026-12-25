@@ -128,6 +128,7 @@ pub fn run() {
         .manage(BuildJobState(Mutex::new(None)))
         .manage(BuildBudgetReply(build_job::BudgetReplySlot::default()))
         .setup(|app| {
+            commands::local_llm::setup(app.handle());
             // 前回 set_llm_config が保存した app_data_dir/.env を読み込む (無ければ何もしない)。
             // **override で読む**: dev では main.rs の dotenvy が repo .env を先に読んでおり、
             // 非 override だと GUI で保存した設定が repo .env に毎回隠れる —「再起動すると
@@ -208,6 +209,13 @@ pub fn run() {
             commands::files::get_default_log_dir,
             commands::files::save_log_file,
             commands::files::open_log_folder,
+            commands::local_llm::local_llm_view,
+            commands::local_llm::local_llm_download,
+            commands::local_llm::local_llm_cancel,
+            commands::local_llm::local_llm_dismiss,
+            commands::local_llm::local_llm_set_gpu,
+            commands::local_llm::local_llm_stop,
+            commands::local_llm::local_llm_trash,
             commands::media::get_default_image_dir,
             commands::media::open_image_folder,
             commands::media::get_image_api_keys,
@@ -271,8 +279,14 @@ pub fn run() {
             commands::relay::relay_fetch_package,
             commands::relay::relay_delete_package
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            // spec 43: 推論サーバー (子プロセス) を残さない。
+            if let tauri::RunEvent::Exit = event {
+                commands::local_llm::shutdown(app);
+            }
+        });
 }
 
 #[cfg(test)]

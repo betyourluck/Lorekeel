@@ -67,6 +67,7 @@ These requests go directly from your computer to that provider. **The provider's
 | Jev consistency check (developer mode only, needs its own account and token) | Cloudflare Workers AI (TypeSafe Jev) | That turn's narration, the preceding narration, character profiles, inventories, and similar game data |
 | Text-to-speech (off by default) | Your operating system's voices, an engine running on your own computer, or an OpenAI-compatible speech server at the address you enter | The narration text. VOICEVOX and AivisSpeech can only be reached at `localhost`. The OpenAI-compatible engine is called from the application itself, so it reaches whatever address you enter (the default is `localhost`); if you point it at a server on another computer or on the internet, that server receives the text. The built-in engine uses the voices your operating system or web engine provides; if you choose a voice that is delivered as an online service, its provider processes the text. |
 | Price table import (only when you press the button) | `betyourluck.github.io` (the default address; you can change it in **Settings → AI Model**) | A request for the price table. Nothing about you or your game is sent. |
+| Local models (experimental; only when you press a download button) | `huggingface.co` (including its file servers under `hf.co`) for models, `github.com` (including `release-assets.githubusercontent.com`) for the inference server | A request for the file you chose. Nothing about you or your game is sent. Once downloaded, the model runs on your computer: requests to it go only to `127.0.0.1`, protected by a random key created each time it starts, and do not leave your computer. |
 
 ### To Outcasts servers
 
@@ -111,6 +112,8 @@ Inside the application data folder:
 - `logs/build.jsonl` — a record of each AI package build (the plan, rounds and token counts per file, the cost limit and your answers when it was reached, which files were applied), for checking costs later. It contains your request and the plan's instructions, but **no file contents**.
 - `.env` — non-secret settings (endpoints, model names, options)
 - `settings.json` — a backup copy of your interface settings
+
+Local models (experimental) are stored separately, in `local_llm/` under the *local* application data folder (`%LOCALAPPDATA%\jp.lorekeel.app` on Windows; the application data folder above on macOS and Linux): the model files, the inference server, a list of installed models, the GPU setting, and `server.log` (the output of the inference server, started over once it exceeds 8 MB). **Copy info for a report** copies the app version, models, GPU and last failures to the clipboard; nothing is sent automatically.
 
 Conversation logs are written to a text file only when you press the save-log button, to the folder you choose in Settings.
 

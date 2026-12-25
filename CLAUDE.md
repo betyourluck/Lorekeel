@@ -15,7 +15,7 @@ LLM-GM の死因は文章力でなく忘却と矛盾 → LLM に状態の真実�
   - `adjudicate(state, scenario, delta) -> Verdict`: **state を一切変えない純粋関数**。却下理由は構造化 `RejectReason`（文字列でなくデータ）で返し、文面は提示層が `localize(lang)` で生成（Ja/En、i18n の土台）。検証ルールはエンジン不変、文字列だけ分離。
   - `apply(...)`: 受理時のみ**原子的**に適用。1つでも不正 op があれば全体却下・state 無傷。
   - ダイスは seeded RNG（`RngState`）で決定論・監査可能。LLM は出目を持てない（op 構造上不可能）。
-- **LLM（提案 / Rust `crates/llm_client`）**: `StateDelta { narration, ops }` を返す。`narration` の**本文**は検証しない（LLMの領分）、`ops` は全件検証。spec 35 以降 `narration` は地の文と話者つき台詞の段の配列で、**話者だけは照合する**（その場にいない人物の台詞は却下。主人公の台詞は単騎では主人公の吹き出しで出し読み上げない・多人数で人が操作する人物の台詞は却下 = 2026-10-16 改訂）。
+- **LLM（提案 / Rust `crates/llm_client`）**: `StateDelta { narration, ops }` を返す。`narration` の**本文**の内容は検証しない（LLMの領分。1 字も無い語りだけは却下）、`ops` は全件検証。spec 35 以降 `narration` は地の文と話者つき台詞の段の配列で、**話者だけは照合する**（その場にいない人物の台詞は却下。主人公の台詞は単騎では主人公の吹き出しで出し読み上げない・多人数で人が操作する人物の台詞は却下 = 2026-10-16 改訂）。
   - OpenAI 互換 chat/completions を `base_url`+`api_key` で抽象化。**tool-use 強制**（単一ツール `emit_delta`）で構造化出力。
   - `emit_delta` の schema は schemars が `gm_core::StateDelta` から**機械生成**（規格=実装の単一真実源・手書き禁止）。
   - `tool_choice` 非尊重サーバ向けに content のフェンス JSON フォールバックあり。パース失敗は `raw` を保持し再生成の燃料にする。
@@ -72,7 +72,7 @@ cargo run -p harness --bin play -- spec-vocab / spec-assemble           # 作者
 - ✅ 語りの接地: 未所持物の捏造 #23・情景の二度出し #27・発火ビートと判定結末の還流・移動の正本 #42・presence の接地・置き去り #49・山場を 1 判定で潰さない
 - ✅ 記憶の層: Memoria 脚（伏線の recall・exact wins）/ 経緯ログ chronicle（GM の summary + 機械タグ・retrieval spec 08）/ あらすじ spec 10 / エピローグ spec 11 / 直前 K ターンの逐語（`LOREKEEL_RECENT_TURNS`）
 - ✅ 既成事実 spec 20（ユーザーが宣言し GM が守る。GM の書き込みは撤去済み・facts_policy）
-- 🟡 台詞と地の文の分離 spec 35（話者照合・吹き出し・キャラ別の声）— E-2 は 5 モデルで直すもの無し。残 = 弱いモデル枠の実測（見送り中・道具 `measure/spec35_phase_e/`）
+- 🟡 台詞と地の文の分離 spec 35（話者照合・吹き出し・キャラ別の声・空の語りの却下）— E-2 は 5 モデルで直すもの無し。残 = 弱いモデル枠の実測（見送り中・道具 `measure/spec35_phase_e/`）
 - 🟡 一貫性検査 spec 32（Jev・開発者モードのみ・観測だけ）— 残 = 新しい問いでのベースライン
 - ✅ 移動を語るターンに行き先の顔ぶれを見せる spec 39（`present_on_arrival`・出口の行に「着くと居る / ついて来ない」）
 - ✅ 語りの言語 spec 40（package.yaml / シナリオの `language: ja|en`、無宣言なら UI の言語。1 本目の system の末尾に 1 節・あらすじとエピローグにも）
@@ -89,6 +89,7 @@ cargo run -p harness --bin play -- spec-vocab / spec-assemble           # 作者
 - ✅ キャッシュ: Anthropic 多段 breakpoint と道具の往復の末尾キャッシュ（実測 87%）・Gemini 明示キャッシュ spec 13・入力キャッシュ最大化 spec 14・Grok sticky routing・健全性の警告・コンテキスト使用率の表示
 - ✅ 弱いサーバ対応: no-tools JSON モード・CoT 除去・漏れマークアップ掃除・Grok の schema inline・Gemini の adapt_schema（oneOf / additionalProperties / type 配列 / thoughtSignature）
 - ✅ LLM_EFFORT と出力上限を登録モデルごとに
+- 🟡 ローカル LLM spec 43（試験的。`llama-server` を子プロセスで起こし、接続先 `local://…` の登録モデルにする。`crates/local_llm`・Fuseforks Spec 86 / 87 からの移植）— Phase E 済（MIT で出すことも了承済み）。配布版も確認済（2026-12-25、9B・RTX 2080 SUPER・3 ターン。語りの崩れは spec に記録）。残 = GM の適性の実測
 - 🟡 利用量の計器 spec 30（役割 gm / summary / epilogue / editor / image_prompt、`usage.jsonl`、単価の取り込み）— 残 = 取り込みの実機確認
 
 ### アプリ（`app/`、Tauri 2 + Vue 3）
@@ -109,7 +110,7 @@ cargo run -p harness --bin play -- spec-vocab / spec-assemble           # 作者
 
 ## テスト数
 
-- 2026-12-18: workspace **567**（gm_core 185 + harness 261 + play の bin 10 + 統合 2 + llm_client 109、live 8 本は ignored）/ app backend **102**（ignored 13）/ frontend **289**（unit + mount）。
+- 2026-12-25: workspace **630**（gm_core 188 + harness 267 + play の bin 10 + 統合 2 + llm_client 119 + local_llm 44、live は ignored）/ app backend **104**（ignored 13）/ frontend **299**（unit + mount）。local_llm のサーバーのテストは PATH に python が無いと飛ばす（緑のまま）。
 - 数える手順は 3 本: `cargo test --workspace` / `cd app/src-tauri && cargo test` / `cd app && npm test`。**frontend は `npm run build`（vue-tsc）も走らせる** — vitest は型検査をしない（2026-09-21 に vitest 緑のまま vue-tsc が落ちていた）。
 - テストを足した回はここを書き換える（足した回に数を直さないのが前科のある穴）。これまでの内訳の推移は `docs/ledger/status.md` の「合計」の行。
 

@@ -1,0 +1,29 @@
+[package]
+name = "local_llm"
+version = "0.1.0"
+# 移植元 (Fuseforks) と同じ。workspace の他の crate は 2021 のまま。
+edition = "2024"
+license.workspace = true
+description = "この端末へ取った GGUF を llama-server の子プロセスで動かす (spec 43)"
+
+[dependencies]
+llm_client = { path = "../llm_client" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+reqwest = { workspace = true }
+thiserror = { workspace = true }
+tokio = { version = "1", features = ["sync", "time", "macros", "fs", "process", "rt", "io-util"] }
+tokio-util = "0.7"
+# 子プロセスを木ごと止める (Windows はジョブオブジェクト = アプリが落ちても残らない)。
+command-group = { version = "5", features = ["with-tokio"] }
+uuid = { version = "1", features = ["v4"] }
+trash = "5"
+# 配布物の展開 (Windows は zip、macOS / Linux は tar.gz)・sha256・取る前の空き容量。
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+tar = { version = "0.4", default-features = false }
+flate2 = "1.1"
+fs4 = { version = "1.1", default-features = false, features = ["sync"] }
+sha2 = "0.10"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

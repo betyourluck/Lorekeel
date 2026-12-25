@@ -149,6 +149,9 @@ pub struct ChatRequest {
     /// 他モデル/他サーバには送らない (None = キーごと省略)。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<&'static str>,
+    /// chat template へ渡す引数。**ローカルのモデル (spec 43) にだけ送る** (None = キーごと省略)。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_template_kwargs: Option<serde_json::Value>,
 }
 
 /// 関数ツール定義。`parameters` は schemars 生成の JSON Schema (gm_core が単一真実源)。

@@ -7,6 +7,7 @@ pub(crate) mod dice;
 pub(crate) mod editor;
 pub(crate) mod files;
 pub(crate) mod game;
+pub(crate) mod local_llm;
 pub(crate) mod media;
 pub(crate) mod packages;
 pub(crate) mod party;

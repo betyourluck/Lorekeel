@@ -32,7 +32,7 @@ GameState:                          # 経緯 = docs/ledger/data_contract_history
 
 # --- LLM が毎ターン返す構造化出力 (これ以外の形を出せない) -------------------
 StateDelta:                         # 経緯 = docs/ledger/data_contract_history.yaml
-  narration: Narration          # spec 35: 地の文と話者つき台詞の段の配列 [{speaker?, text}] (受け側は生の文字列も受ける)。本文は検証しない・話者は照合する (DialogueSegments)
+  narration: Narration          # spec 35: 地の文と話者つき台詞の段の配列 [{speaker?, text}] (受け側は生の文字列も受ける)。本文の内容は検証しない・空は却下 (empty_narration)・話者は照合する (DialogueSegments)
   summary: string               # このターンの経緯 1 行 (非検証・省略可)。harness が経緯ログ (chronicle) に積み、「これまでの経緯」として以後の prompt に還流する
   ops: [StateOp]                # 状態変更要求。エンジンが全件検証。受け側は単一オブジェクトも配列 1 件として受ける (#64、schema は配列のまま)。救済は手書き Visitor で書き untagged enum は使わない (#93 = unknown variant の理由が総称文言に潰れる)。受理する形は配列 / 単一オブジェクトのみ (null・文字列・入れ子配列は拒否)
 
@@ -85,7 +85,7 @@ adjudication:                       # 経緯 = docs/ledger/data_contract_history
 # --- 却下理由の構造化と多言語 (reason.rs) -----------------------------------
 # エンジンは「なぜ却下したか」をデータで返し、文面は提示層が言語ごとに生成する。
 # 検証ルール (所持/移動/gate の力学) はエンジンの普遍法則として残し、文字列だけ分離。
-RejectReason:                     # 内部タグ "code" 付き列挙 (item_not_here / divide_by_zero 等。種類は gm_core/src/reason.rs の enum が正 = 2026-12-01 時点で 34 種)
+RejectReason:                     # 内部タグ "code" 付き列挙 (item_not_here / divide_by_zero 等。種類は gm_core/src/reason.rs の enum が正 = 2026-12-25 時点で 36 種)
   localize: "localize(lang) -> String。Lang=Ja|En。新言語は ja()/en() と同型の一手で追加"
   rationale: "テスト頑健化 (文字列一致→variant 一致) + i18n + 将来のトーン差し替えの土台"
 
@@ -98,6 +98,7 @@ DialogueSegments:                   # spec 35: 台詞と地の文の分離 (話�
   gm_format_rescue: "GM 向けの書式の漏れの救済 (全モデル共通)。地の文の段と生の文字列の 1 行が、全体で `名前 (id):「…」` (括弧とコロンは全角も・空白は任意・名前は空でない) で、id が登場人物の id (ASCII の大文字小文字は区別しない) か player のとき、その行を id の台詞の段にする (前後の行は地の文の段のまま順を保つ)。名前の部分は見ない (E-1 2 周目の漏れ `山崎源蔵 (genzo):「…」` は姓が誤っていた)。行の途中で終わるもの・id が引けないもの・名もない人物の `ラベル:「…」` は地の文のまま。救済した段も apply_checked の照合を通る (不在なら SpeakerNotPresent)。漏れの無い地の文の段は 1 字も変えない"
   speaker_policy: "SpeakerPolicy = strict (既定) | lenient。登録モデルごとの設定 (lenientSpeakers) → LLM_LENIENT_SPEAKERS (true|1|yes|on、既定 false) → LlmConfig.lenient_speakers → DeltaProposer::speaker_policy() (既定 strict・LlmClient は設定を返す・計器の Recorder は包んだ提案者へ委ねる)。strict = 手順 2 の AmbiguousSpeaker・手順 3 の UnknownSpeaker でデルタ全体を却下。lenient = その段を却下せず地の文 `ラベル「text」` に降ろし、理由を ResolvedNarration.demoted に残す (TurnOutcome::Accepted.demoted)。照合 (SpeakerNotPresent / SpeakerControlled) は方針によらず却下。GM_SYSTEM と schema は変えない (安定プレフィックス不変)。gm_core::resolve_narration_with(scenario, narration, policy) -> Result<ResolvedNarration { segments, demoted }, Vec<RejectReason>>、resolve_narration は strict の写し"
   speaker_resolution: "ラベルは前後の空白を落として比べ、空なら地の文。0 = `player` と主人公を指す語 (私 / 俺 / 僕 / わたし / あたし / 主人公 / あなた / プレイヤー / I / me / you / protagonist) → PLAYER。1 = Scenario.characters の id に完全一致。2 = 表示名 (CharacterDef.name と Protagonist.name の空でないもの) に完全一致、2 人以上なら AmbiguousSpeaker。2b = 空白を除いて、主人公の表示名か Protagonist.profile の最初の一文の「括弧の前の名前」「括弧の中の読み」(全体と空白で区切った部分、2〜12 字) に完全一致 → PLAYER (手順 3 より前)。3 = id・表示名・主人公の表示名に近い (levenshtein: 3 字以下は 1・それより長ければ 2) か含む (2 字以上の名前を部分文字列に持つ) → UnknownSpeaker (候補つき)。4 = どれでもない → 名もない人物 Extra (ラベルを表示・照合しない)。主人公の表示名を手順 0 でなく 2 で引くのは、同名の NPC を曖昧さとして検出するため"
+  empty_narration: "読める本文が 1 字も無い語りは EmptyNarration (欄なし、ja/en) で却下し、書き直させる (全モデル共通・speaker_policy によらない)。空 = 全段の本文が、空白・ゼロ幅文字・かぎ括弧や引用符だけ (空配列・null・欄なし・空文字・speaker だけの段を含む。『……』は本文)。判定は resolve_narration_with の出口で、書かれた語り (Narration::is_empty) と解決後の段の両方を見る — lenient が作る `ラベル「」` のラベルを本文に数えず、生の文字列の `名前「」` も空と分かる。apply_checked より前 = ダイスは振られず RNG も state も動かない。他の却下理由と 1 回の自己修復にまとめる。理由がこれだけのときの rejection_feedback は『ops は変えずに語りを書き足せ』と言う (ops の却下ではないため)。試行上限まで空なら TurnOutcome::Rejected (語りの無いターンを適用しない・画面と CLI は理由を出す)。トリガーの本文が同じターンに出ても免除しない (GM は発火を知らない)。resolve_decision と対決は run_turn を通らないので対象外"
   apply_checked: "gm_core::apply_checked(state, scenario, resolved, controlled) -> Result<ApplyOutcome, Vec<RejectReason>>。① state の写しへ apply ② 全段を照合: controlled (多人数で人が操作する人物。主人公を含む) → SpeakerControlled / 単騎の主人公は通す / ターン開始時 ∪ 適用後の present_at に居ない → SpeakerNotPresent ③ 却下が無ければ写しを確定し、写しの ApplyOutcome をそのまま返す (再適用しない = 出目・発火ビートが試し適用と同一)。却下なら写しを捨てる (正本も RNG も無傷)。apply 本体は変えない (決断・対決・テストからも呼ばれる)"
   reject_reasons: "SpeakerControlled { speaker } / SpeakerNotPresent { speaker, present } / AmbiguousSpeaker { label, candidates } / UnknownSpeaker { label, candidates } (ja/en)。どれも誰ならいるか・何で書き直せば通るかを載せる (#42)。SpeakerNotPresent は加えて、その場にいない相手 (電話越しなど) の言葉は「」を使わず地の文の間接話法で書けば通ることを示す (照合は変えない)。試行上限に達したらターン失敗 (TurnOutcome::Rejected)。段を地の文へ降格して通すのは speaker_policy が lenient のときの AmbiguousSpeaker / UnknownSpeaker だけ"
   types: "型が変わるのは StateDelta.narration だけ。解決後 = ResolvedSegment { speaker: Option<Speaker>, text } / Speaker = Entity(EntityId) | Extra(String)。TurnOutcome::Accepted は narration: String (= plain) + gm_narration: String (= plain_for_gm) + segments: Vec<ResolvedSegment> + demoted: Vec<RejectReason> (lenient で地の文へ降ろした段の理由。strict なら空)。TurnView は narration: String + segments: Vec<SegmentView { speaker: Option<String>, name: String, icon: Option<String>, text }> (名前とアイコンは backend が scenario から解決し、present からは引かない。名もない人物は speaker None・name = ラベル・icon None)"
@@ -870,6 +871,21 @@ TtsBackendRoute:                    # spec 36: 読み上げの OpenAI 互換経�
   voice_none: "`none` は Irodori の Voice Design (参照なし) の語彙。他の OpenAI 互換サーバーで 400 になっても http { status, body_head } が本文ごと出す。参照なしだと Irodori の 80 字チャンクごとに声の調子が変わりうるが、Kataribe 側では手を入れない (安定した声は voices/ の参照音声を話者 ID に入れる)"
   playback: "BackendSynth は設定の音量 (TtsSettings.volume) を audio.volume に当てる (高さは API に無いので不変)。試聴 test() は ensureSynth(WARMUP_TIMEOUT_SECS) で待ち、終わったら invalidate() して本番に持ち越さない"
   interrupt: "frontend の継ぎ目 Synth { speak(sentence, voice), stop(), isPlaying(), discardOnStop }。LibrarySynth (VoiceEngineAdapter の包み) は discardOnStop = true (#72: 再生中に止めたアダプタは二度と喋らない)。BackendSynth は false (持つ状態は再生中の Audio 1 つで stop() が畳む)。stop() は pause して自分で reject する。進行中の invoke は止めない (Tauri の command に cancel は無い) — 結果は世代で捨て再生しない。サーバーの直列待ちは世代をまたぐ次ターンの出だしだけに出る (同じ鎖の中は元から 1 文ずつ直列)。その間は「合成中」を表示"
+
+LocalLlm:                           # spec 43: この端末へ取った GGUF を llama-server の子プロセスで動かす (試験的)。前例 = Fuseforks local_llm_contract
+  endpoint: "接続先の文字列 `local://<owner>/<name>/<file>.gguf[?ctx=<1 以上の整数>]` がローカルのモデルを指す (ctx の既定 32768)。LLM_BASE_URL / SUMMARY_LLM_BASE_URL / EDITOR_LLM_BASE_URL と登録モデルの baseUrl にそのまま入る。欄は足さない。組むのは frontend (localBaseUrl)、読むのは llm_client::local::LocalTarget::parse の 1 つ。形が違えば Config エラー"
+  resolve: "LlmClient::complete が呼び出しのたびに LocalModelHost::endpoint(target) で URL と鍵を引く (差し込みはここ 1 箇所)。host は app が install_local_host で 1 回だけ登録する。未登録 (CLI) は LlmError::LocalModel { reason: not_running }。返りの LocalEndpoint は答え終わるまで持つ (持っている間はそのサーバーを替えない)"
+  config: "ローカルのとき: LLM_API_KEY を求めない・provider は OpenAiCompat に固定・プロキシを通さない・request_timeout の既定 1800 秒 (明示の LLM_REQUEST_TIMEOUT_SECS が勝つ)。profile_overrides は local と外の間で切り替わるとき request_timeout を取り直す"
+  wire: "ローカルへの要求だけ: 先頭の system 群を 1 本に・以後の system は直前の user の末尾へ・chat_template_kwargs { enable_thinking, reasoning_effort } を必ず送る (effort 未設定 = false + low、設定あり = true + その段階、max は xhigh)・emit_delta の schema は narration を必須かつ minItems 1 にする (他の道具は不変)。ローカル以外への要求は 1 バイトも変えない"
+  retry: "接続の失敗と時間切れは送り直さない。5xx / 429 / 空応答は従来どおり"
+  reasons: "LocalModelReason (閉じた値) = not_running / start_failed / missing_runtime / missing_model / missing_library。LlmError::LocalModel { model, reason, detail }。detail に鍵と URL を入れない。非一過性"
+  storage: "app_local_data_dir/local_llm/ (Windows は %LOCALAPPDATA%) = models/<owner>/<name>/<file>・models.json・runtime/<版>-<種類>/・settings.json { useGpu }・server.log (8 MB を超えたら次の起動で空から)。読めない json は既定で動き、書き戻さない。セーブにもパッケージにも入れない"
+  runtime: "llama.cpp 公式の配布物を版・アセット名・大きさ・sha256 の定数で固定 (runtime.rs)。sha256 が違えば 1 バイトも展開しない。Windows x64 / Linux x64 = Vulkan 版・macOS arm64 = Metal 版。他は unsupported"
+  download: "押したときだけ・同時に 1 つ。モデルの sha256 は HF の tree API の lfs.oid。`.partial` → sha256 → rename。再開なし・取り消しあり。リダイレクトは各段でホストを検査: huggingface.co と *.hf.co / github.com と release-assets.githubusercontent.com。https だけ。名前は ASCII 英数と . _ - だけ・分割 GGUF は断る。削除はごみ箱"
+  server: "127.0.0.1 だけ・起動ごとの乱数の鍵を環境変数 LLAMA_API_KEY で渡す (コマンド行・ディスク・ログに出さない)・子の環境は閉じる (Windows の SystemRoot / windir / TEMP / TMP と鍵だけ)・引数は server_args の閉じた並び。準備 = /health が 200 かつ /v1/models が鍵なし 401・鍵あり 200 (上限 120 秒)"
+  lifetime: "最初の呼び出しで起こす。**同時に 1 つ** (別のモデル・別の ctx・GPU の切り替えは、答え終わるのを待って止めてから起こす)。止める = 画面の停止・どの割り当て (LLM / SUMMARY / EDITOR) からも外れた設定の保存・アプリの終了 (RunEvent::Exit)。落ちていたら次の呼び出しで起こし直す"
+  gpu: "llama.cpp に任せる。useGpu: false か、GPU で準備の前に終わったモデルは --device none (後者は 1 回だけ起こし直し、アプリの終了か設定の切り替えまで覚える)。載った層はログから読む表示専用の値"
+  report: "画面のボタンが、アプリの版・OS・llama.cpp の版・モデル・ctx・GPU の名前・置き場所・直近の起動の失敗 (理由と detail) を 1 つの文にして写す。会話の中身・鍵・ファイルのパスは入れない。自動では送らない"
 
 # --- まだ繋がない脚 ----------------------------------------------------------
 deferred:
